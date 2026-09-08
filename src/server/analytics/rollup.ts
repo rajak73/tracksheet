@@ -12,8 +12,10 @@
  * produced it. Reimplementing the maths for speed is exactly how the reporting
  * and dashboard numbers diverged before.
  *
- * Raw ActivityLog remains the source of truth. These tables are a cache that
- * can be rebuilt from it at any time (§60).
+ * The raw record remains the source of truth and these tables are a cache that
+ * can be rebuilt from it at any time (§60). That record is `WorklogEntry` — one
+ * row per instructor per day. This note said `ActivityLog`, which has had no
+ * writer since the worklog took that shape.
  */
 
 import { prisma } from "@/server/db";
@@ -92,6 +94,30 @@ export async function recomputeDay(
     /* Stale, not broken — see above. */
   }
 }
+
+/**
+ * The deadline every rollup batch runs under.
+ *
+ * ── Why it is stated rather than inherited ───────────────────────────────
+ * `prisma.$transaction([...])` accepts these options and applies its own
+ * defaults when they are absent — around five seconds to run and two to wait
+ * for a connection. Five seconds is a perfectly reasonable default for the
+ * interactive writes it was chosen for, and it is the wrong number for a batch
+ * of five hundred upserts: those are bounded work, but they are bounded at a
+ * size that can legitimately take longer than an interactive write, and when
+ * they run past the default the whole batch fails with P2028 and the rollup
+ * reports an error for work that was merely slow.
+ *
+ * So the number is chosen here. Thirty seconds is far above what five hundred
+ * upserts take on a healthy database and far below the point where a stuck
+ * batch would sit on locks unnoticed — a deadline that still fails, rather than
+ * one large enough to hide a real problem.
+ *
+ * `maxWait` is stated for the same reason: it is how long a batch waits for a
+ * pooled connection before giving up, and under the load that makes the work
+ * slow it is exactly when the pool is busiest.
+ */
+const BATCH_TX = { timeout: 30_000, maxWait: 10_000 } as const;
 
 export async function rollupUniversityDaily(
   universityId: string,
@@ -196,8 +222,16 @@ export async function rollupUniversityDaily(
     }
   }
 
-  // Written in chunks: a single 900k-row transaction would hold locks far too
-  // long on a table dashboards are reading.
+  /* ── Written in chunks, with a stated deadline ───────────────────────────
+   *
+   * A single 900k-row transaction would hold locks far too long on a table
+   * dashboards are reading, so the upserts go in bounded batches.
+   *
+   * 500 stays 500. The chunk size is about LOCK DURATION on a table other
+   * readers are using, and nothing about that has changed; it was never the
+   * cause of the P2028 seen locally, which was the batch running past a default
+   * deadline nobody had chosen. Changing both at once would leave neither
+   * change measurable, and this is the one with a reason behind it. */
   const CHUNK = 500;
   for (let i = 0; i < instructorRows.length; i += CHUNK) {
     const slice = instructorRows.slice(i, i + CHUNK);
@@ -214,6 +248,7 @@ export async function rollupUniversityDaily(
           update: data,
         }),
       ),
+      BATCH_TX,
     );
   }
 
@@ -253,6 +288,7 @@ export async function rollupUniversityDaily(
         update: data,
       }),
     ),
+    BATCH_TX,
   );
 
   const instructorWeeks = await rollupInstructorWeekly(universityId, from, to);
@@ -347,6 +383,7 @@ async function rollupInstructorWeekly(
           update: data,
         }),
       ),
+      BATCH_TX,
     );
     written += rows.length;
   }
