@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import { ACCOUNTS, ApiClient } from "./helpers/client";
-import { daysAgo } from "./helpers/worklog";
+import { weekdaysAgo } from "./helpers/worklog";
 
 /**
  * Phase 10 §3 gate — admin provisioning.
@@ -149,8 +149,13 @@ describe("Gate 2 — a created university is immediately operational", () => {
     // the new university's configured hours.
     /* A past day, not 2027. The activity route accepted a future date and the
        worklog route refuses one, so the old fixture would have written nothing
-       and "immediately operational" would have proved nothing. */
-    const day = daysAgo(30);
+       and "immediately operational" would have proved nothing.
+
+       And a WEEKDAY, because the assertion below is about configured capacity.
+       `daysAgo(30)` lands on a weekend about two runs in seven, and capacity on
+       a non-working day is correctly zero — so the test failed with a number
+       that looked like a product bug and was a calendar. */
+    const day = weekdaysAgo(30);
     const log = await inst.post(`/api/instructors/${user.instructorId}/worklog/entry`, {
       date: day,
       deliverable: "Two hours of teaching",

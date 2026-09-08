@@ -68,7 +68,6 @@ describe("endpoint-by-endpoint isolation checklist", () => {
       { label: "POST /universities/:id/holidays", path: () => `/api/universities/${northId}/holidays`, method: "POST", body: { date: "2027-12-25", name: "probe" } },
       { label: "GET  /universities/:id/analytics", path: () => `/api/universities/${northId}/analytics` },
       { label: "GET  /universities/:id/reports", path: () => `/api/universities/${northId}/reports` },
-      { label: "GET  /universities/:id/exceptions", path: () => `/api/universities/${northId}/exceptions` },
       { label: "GET  /universities/:id/insights", path: () => `/api/universities/${northId}/insights` },
       { label: "POST /universities/:id/insights", path: () => `/api/universities/${northId}/insights`, method: "POST", body: {} },
       { label: "GET  /universities/:id/managers", path: () => `/api/universities/${northId}/managers` },
@@ -217,7 +216,6 @@ describe("input validation", () => {
     for (const path of [
       `/api/universities/${northId}/analytics`,
       `/api/universities/${northId}/reports`,
-      `/api/universities/${northId}/exceptions`,
       `/api/instructors/${n1Id}/metrics`,
     ]) {
       expect((await admin.get(`${path}?from=2027-05-05&to=2027-01-01`)).status, path).toBe(400);

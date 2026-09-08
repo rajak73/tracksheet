@@ -57,6 +57,33 @@ export function daysAgo(n: number, timeZone = "Asia/Kolkata"): string {
 }
 
 /**
+ * `YYYY-MM-DD`, at least n days back, moved earlier until it is a weekday.
+ *
+ * ── Why any test needs this ───────────────────────────────────────────────
+ * A fixture that says `daysAgo(30)` picks a different weekday every day the
+ * suite runs, and roughly two runs in seven it lands on a Saturday or a Sunday.
+ * A university's capacity on a non-working day is zero, correctly — so an
+ * assertion like "capacity is 8.25 hours" passes for five days and then fails
+ * on the sixth, with a number that looks like a product bug and is a calendar.
+ *
+ * This has caught two tests in this repository. Both times the product was
+ * right and the fixture had drifted onto a weekend.
+ *
+ * Only Saturday and Sunday are skipped. Holidays and configured working weeks
+ * are a university's own business, and a helper that tried to know them would
+ * be a second implementation of the calendar the product already owns.
+ */
+export function weekdaysAgo(n: number, timeZone = "Asia/Kolkata"): string {
+  for (let back = n; back < n + 7; back++) {
+    const date = daysAgo(back, timeZone);
+    const dow = new Date(`${date}T00:00:00.000Z`).getUTCDay();
+    if (dow !== 0 && dow !== 6) return date;
+  }
+  /* Unreachable: seven consecutive days contain a weekday. */
+  return daysAgo(n, timeZone);
+}
+
+/**
  * Writes one day directly, for fixtures the product route cannot express.
  *
  * ── When to use this, and when not to ─────────────────────────────────────

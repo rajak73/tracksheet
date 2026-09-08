@@ -117,10 +117,12 @@ describe("the scan is looking at something", () => {
     /* Without this the whole file is vacuous: a walker that returns nothing
        reports absence for every name below and stays green forever. */
     const paths = CODE.map((f) => f.path);
+    /* The files that actually carry a prompt today. `label-day`, `group` and
+       `extract` were the single-call extraction pipeline; it was replaced by
+       Stage A and Stage B, both of which live in `worklog-summary.ts`. Naming
+       deleted files here made the scan pass by finding nothing. */
     for (const expected of [
-      "src/server/insights/label-day.ts",
-      "src/server/insights/group.ts",
-      "src/server/insights/extract.ts",
+      "src/server/insights/worklog-summary.ts",
       "src/server/ai/prompts.ts",
     ]) {
       expect(paths, `${expected} was not scanned`).toContain(expected);
@@ -129,11 +131,12 @@ describe("the scan is looking at something", () => {
   });
 
   test("and it is reading their prompt text, not just their imports", () => {
-    const labelDay = PROMPT_TEXT.find((f) => f.path.endsWith("label-day.ts"))!;
-    expect(labelDay.text).toContain("Never output a number of any kind");
-    // And the grouping's, so the extraction side is not the only one read.
-    const group = PROMPT_TEXT.find((f) => f.path.endsWith("group.ts"))!;
-    expect(group.text).toContain("Output no numbers of any kind");
+    /* Both stages live in one file now, so both are checked from it: Stage A is
+       told to return no figures at all, and Stage B is told it may not touch
+       the phrase or the action it is given. */
+    const summary = PROMPT_TEXT.find((f) => f.path.endsWith("worklog-summary.ts"))!;
+    expect(summary.text).toContain("No duration, no counts");
+    expect(summary.text).toContain("cannot change the phrase");
   });
 
   test("the banned vocabulary is not itself empty", () => {

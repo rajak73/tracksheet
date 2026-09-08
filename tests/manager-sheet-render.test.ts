@@ -54,7 +54,19 @@ function person(over: Partial<ManagerPerson> = {}): ManagerPerson {
 
 function render(people: ManagerPerson[], periods: ManagerPeriod[]): string {
   return renderToStaticMarkup(
-    createElement(ManagerSheet, { people, periods, sort: "name", onSort: () => {}, today: TODAY }),
+    createElement(ManagerSheet, {
+      people,
+      periods,
+      sort: "name",
+      onSort: () => {},
+      today: TODAY,
+      /* The sheet decides how much raw record a period column carries from the
+         scope it is shown at — a DAY keeps the four raw fields, a week or a
+         month collapses to the total and the summary. Rendering it without one
+         is not a state the page can be in. */
+      insightScope: "DAY",
+      insights: {},
+    }),
   );
 }
 

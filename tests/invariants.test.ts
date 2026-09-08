@@ -37,12 +37,44 @@ let noDays: string;
  * absence is a real absence rather than a date that has not happened. */
 const FROM = daysAgo(10);
 const TO = daysAgo(4);
+
+/**
+ * The seeded days, chosen so they always land on days that HAVE capacity.
+ *
+ * ── Why this is not simply `daysAgo(9)`, `daysAgo(8)`, `daysAgo(7)` ───────
+ * It was, and it made invariant 4 depend on which weekday the suite happened to
+ * run. Capacity exists only on configured working days, so a fixture day that
+ * lands on a Saturday contributes productive hours against no capacity at all —
+ * and the decomposition then exceeds the whole by exactly that day's hours.
+ *
+ * Run on a Sunday, `daysAgo(8)` is a Saturday, and its 2.5 hours made
+ * `productive + unutilized + missing` come to 42.5 against a capacity of 40.
+ * Run on a Wednesday the same fixture sits inside the working week and passes.
+ * That is a fixture that is right five days in seven, which is worse than one
+ * that is wrong every day: it fails for a reason nobody can reproduce.
+ *
+ * So the days are picked by weekday rather than by offset. The seeded
+ * university works Monday to Friday, and the window is ten to four days back —
+ * always at least five working days, so three are always available.
+ */
+const WORKING_DAYS_BACK = (() => {
+  const out: string[] = [];
+  for (let n = 9; n >= 5 && out.length < 3; n -= 1) {
+    const date = daysAgo(n);
+    // `en-CA` gives YYYY-MM-DD; read the weekday back in UTC to avoid a second
+    // timezone conversion disagreeing with the first.
+    const weekday = new Date(`${date}T00:00:00.000Z`).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) out.push(date);
+  }
+  return out;
+})();
+
 const SEEDED: Array<{ date: string; minutes: number }> = [
-  { date: daysAgo(9), minutes: 180 },
-  { date: daysAgo(8), minutes: 150 },
+  { date: WORKING_DAYS_BACK[0]!, minutes: 180 },
+  { date: WORKING_DAYS_BACK[1]!, minutes: 150 },
   // Filed, and explicitly zero. Not the same as never filed, and the
   // difference is exactly what invariant 5 is about.
-  { date: daysAgo(7), minutes: 0 },
+  { date: WORKING_DAYS_BACK[2]!, minutes: 0 },
 ];
 const RAW_MINUTES = 330;
 
@@ -89,7 +121,15 @@ type Breakdown = {
   productiveHours: number;
   unutilizedHours: number;
   missingDataHours: number;
-  days: Array<{ date: string; productiveHours: number }>;
+  /* The per-day rows the engine returns. `capacityHours` and `isWorkingDay`
+     are what make the decomposition checkable: the identity is over days that
+     HAVE capacity, and only these fields say which those are. */
+  days: Array<{
+    date: string;
+    productiveHours: number;
+    capacityHours: number;
+    isWorkingDay: boolean;
+  }>;
 };
 
 async function analytics() {
@@ -110,8 +150,22 @@ async function trackerRows() {
   }>;
 }
 
-async function managerRows() {
-  const res = await admin.get(`/api/manager/worklog?from=${FROM}&to=${TO}`);
+/**
+ * The manager sheet's rows for ONE instructor.
+ *
+ * Narrowed with `instructorId` rather than fetched whole and searched here. The
+ * roster endpoint pages — an administrator's roster is every active instructor
+ * on the platform, and by the end of a full suite run the fixtures other files
+ * create push any particular person well past the first page. A `.find()` over
+ * page one then returns undefined, and the test fails for a reason that has
+ * nothing to do with what it is asserting.
+ *
+ * `instructorId` is intersected with the caller's authorised roster on the
+ * server, so this narrows and cannot widen.
+ */
+async function managerRows(instructorId?: string) {
+  const query = instructorId ? `&instructorId=${instructorId}` : "";
+  const res = await admin.get(`/api/manager/worklog?from=${FROM}&to=${TO}${query}`);
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return res.body.instructors as Array<{ instructorId: string; totalHours: number }>;
 }
@@ -185,13 +239,92 @@ describe("invariants that hold regardless of which table a surface reads", () =>
     /* Loss or duplication in assembly shows up as a decomposition that no
      * longer adds to the whole.
      *
-     * The identity holds only where a day's productive hours do not exceed its
-     * capacity: `unutilizedHours` is clamped at zero (engine.ts), so overtime
-     * is deliberately not carried as negative idle time. The fixture is seeded
-     * well under capacity so the identity is exact here. */
+     * ── What the identity is actually over ──────────────────────────────
+     * Capacity exists only on days that HAVE capacity — a configured working
+     * day, not a holiday, not approved leave, inside employment. Work recorded
+     * on any other day is real productive time with nothing to decompose it
+     * against, so it is counted in `productiveHours` and contributes no
+     * capacity. Reading the identity across every day therefore compares two
+     * different populations, and it exceeds the whole by exactly the
+     * out-of-capacity hours.
+     *
+     * Stated over capacity days, it is exact and holds on every run.
+     *
+     * `unutilizedHours` is clamped at zero (engine.ts), so overtime inside a
+     * capacity day is not carried as negative idle time either — the fixture
+     * stays well under capacity so that clamp is never reached here. */
     const mine = (await analytics()).instructors.find((i) => i.instructorId === withDays)!;
-    const parts = mine.productiveHours + mine.unutilizedHours + mine.missingDataHours;
+
+    const capacityDays = mine.days.filter((d) => d.capacityHours > 0);
+    const productiveOnCapacityDays = capacityDays.reduce((n, d) => n + d.productiveHours, 0);
+    const parts = productiveOnCapacityDays + mine.unutilizedHours + mine.missingDataHours;
+
     expect(Number(parts.toFixed(2))).toBe(Number(mine.capacityHours.toFixed(2)));
+  });
+
+  test("4b. hours recorded outside capacity are kept, not silently dropped", async () => {
+    /* The other half of the same accounting. Time worked on a Saturday is real
+       and must still reach `productiveHours`; it simply has no capacity behind
+       it. Losing it would be the opposite defect to double counting, and just
+       as invisible. */
+    const mine = (await analytics()).instructors.find((i) => i.instructorId === withDays)!;
+
+    const everyDay = mine.days.reduce((n, d) => n + d.productiveHours, 0);
+    expect(Number(everyDay.toFixed(2))).toBe(Number(mine.productiveHours.toFixed(2)));
+
+    const capacityDays = mine.days.filter((d) => d.capacityHours > 0);
+    const outside =
+      mine.productiveHours - capacityDays.reduce((n, d) => n + d.productiveHours, 0);
+    /* The fixture deliberately seeds only working days, so there is none —
+       and the assertion says so rather than leaving it unstated. */
+    expect(Number(outside.toFixed(2))).toBe(0);
+  });
+
+  test("4c. a day with no capacity contributes none, whatever was recorded on it", async () => {
+    /* The case that used to break invariant 4 depending on the weekday the
+       suite ran. Seeded explicitly here instead of by accident: a non-working
+       day carrying real work adds productive hours and zero capacity, and the
+       capacity-day identity still holds exactly. */
+    const saturday = (() => {
+      for (let n = 9; n >= 5; n -= 1) {
+        const date = daysAgo(n);
+        if (new Date(`${date}T00:00:00.000Z`).getUTCDay() === 6) return date;
+      }
+      return null;
+    })();
+    if (!saturday) return; // The window holds no Saturday this run.
+
+    await seedDayRow({
+      instructorId: withDays,
+      universityId: northId,
+      date: saturday,
+      deliverable: `Invariant weekend fixture ${saturday}`,
+      workingMinutes: 150,
+    });
+
+    const mine = (await analytics()).instructors.find((i) => i.instructorId === withDays)!;
+    const weekend = mine.days.find((d) => d.date === saturday)!;
+
+    expect(weekend.isWorkingDay).toBe(false);
+    expect(weekend.capacityHours).toBe(0);
+    expect(weekend.productiveHours).toBe(2.5);
+
+    const capacityDays = mine.days.filter((d) => d.capacityHours > 0);
+    const parts =
+      capacityDays.reduce((n, d) => n + d.productiveHours, 0) +
+      mine.unutilizedHours +
+      mine.missingDataHours;
+    expect(Number(parts.toFixed(2))).toBe(Number(mine.capacityHours.toFixed(2)));
+
+    /* And the weekend hours are still in the person's total — this is the exact
+       2.5 that once made the parts come to 42.5 against a capacity of 40. */
+    expect(mine.productiveHours).toBeGreaterThan(
+      capacityDays.reduce((n, d) => n + d.productiveHours, 0),
+    );
+
+    await prisma.worklogEntry.deleteMany({
+      where: { instructorId: withDays, logDate: toDateOnly(saturday) },
+    });
   });
 
   test("5. an instructor with no rows reports zero hours and zero days on every surface", async () => {
@@ -211,7 +344,7 @@ describe("invariants that hold regardless of which table a surface reads", () =>
     expect(tracked!.totals.totalWorkingHours).toBe(0);
     expect(tracked!.totals.daysLogged).toBe(0);
 
-    const managed = (await managerRows()).find((r) => r.instructorId === noDays);
+    const managed = (await managerRows(noDays)).find((r) => r.instructorId === noDays);
     expect(managed).toBeDefined();
     expect(managed!.totalHours).toBe(0);
   });
@@ -234,7 +367,7 @@ describe("invariants that hold regardless of which table a surface reads", () =>
       .productiveHours;
     const fromTracker = (await trackerRows()).find((r) => r.instructorId === withDays)!.totals
       .totalWorkingHours;
-    const fromManager = (await managerRows()).find((r) => r.instructorId === withDays)!.totalHours;
+    const fromManager = (await managerRows(withDays)).find((r) => r.instructorId === withDays)!.totalHours;
 
     expect({ fromAnalytics, fromTracker, fromManager }).toEqual({
       fromAnalytics: raw,
@@ -288,7 +421,7 @@ describe("three twenty-minute days and one two-hour day", () => {
     const fromAnalytics = (await analytics()).instructors.find((i) => i.instructorId === inst)!
       .productiveHours;
     const tracked = (await trackerRows()).find((r) => r.instructorId === inst)!;
-    const fromManager = (await managerRows()).find((r) => r.instructorId === inst)!.totalHours;
+    const fromManager = (await managerRows(inst)).find((r) => r.instructorId === inst)!.totalHours;
 
     expect({
       analytics: fromAnalytics,

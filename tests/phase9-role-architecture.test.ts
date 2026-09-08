@@ -58,13 +58,18 @@ describe("one login, three applications", () => {
   });
 });
 
-describe("the instructor's old dashboard address", () => {
-  /* It was the instructor's home and the client's design replaced it. The
-   * address stays answerable because it is in histories and bookmarks — a 404
-   * there reads as the system having broken, not as a screen having moved. */
-  test("redirects an instructor to the work log rather than 404ing", async () => {
+describe("the instructor's dashboard", () => {
+  /* This address has been three things: the instructor's home, then a redirect
+   * to the work log after the client's design replaced it, and now a dashboard
+   * again — where they stand today and this week, beside the work log rather
+   * than instead of it.
+   *
+   * What has never changed is that the address answers. A 404 here reads as the
+   * system having broken rather than as a screen having moved, and the address
+   * is in histories and bookmarks either way. */
+  test("renders for an instructor", async () => {
     const res = await n1.request("/instructor/dashboard", { method: "GET" });
-    expect(res.status, "should redirect, not refuse and not render").toBe(307);
+    expect(res.status, "should render, not redirect and not refuse").toBe(200);
   });
 
   test("still refuses anyone who is not an instructor", async () => {

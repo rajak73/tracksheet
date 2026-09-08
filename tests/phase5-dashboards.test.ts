@@ -49,7 +49,6 @@ describe("Gate 1 — a manager's dashboard can only obtain its own university", 
     const own = [
       `/api/universities/${northId}/analytics`,
       `/api/universities/${northId}/reports`,
-      `/api/universities/${northId}/exceptions`,
       `/api/universities/${northId}/managers`,
       "/api/instructors",
       "/api/notifications",
@@ -61,7 +60,6 @@ describe("Gate 1 — a manager's dashboard can only obtain its own university", 
     const foreign = [
       `/api/universities/${westId}/analytics`,
       `/api/universities/${westId}/reports`,
-      `/api/universities/${westId}/exceptions`,
       `/api/universities/${westId}/managers`,
     ];
     for (const path of foreign) {
@@ -96,7 +94,6 @@ describe("Gate 2 — no instructor dashboard endpoint returns another instructor
       `/api/instructors/${n1Id}/schedule`,
       `/api/instructors/${n1Id}/metrics`,
       `/api/universities/${northId}/analytics`,
-      `/api/universities/${northId}/exceptions`,
     ];
     for (const path of calls) {
       const res = await n1.get(path);

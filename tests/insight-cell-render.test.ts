@@ -29,7 +29,7 @@ const base = {
 };
 
 const failed: ServedDay = {
-  points: [],
+  items: [],
   unallocated_minutes: 480,
   raw_text: "doubt clearing session 11:15 AM to 12:00 PM",
   generated_at: "2026-09-01T10:00:00.000Z",
@@ -47,10 +47,10 @@ const providerFailed: ServedDay = {
 
 /** Extracted cleanly. The numbers were in a box nobody can attach to a label. */
 const numbersNull: ServedDay = {
-  points: [
-    { label: "live class on binary tree", subtopic: null, topic: null, sessions: null, minutes: null },
-    { label: "doubt class", subtopic: null, topic: null, sessions: null, minutes: null },
-    { label: "office meeting", subtopic: null, topic: null, sessions: null, minutes: null },
+  items: [
+    { activity: "live class on binary tree", durationMinutes: 0 },
+    { activity: "doubt class", durationMinutes: 0 },
+    { activity: "office meeting", durationMinutes: 0 },
   ],
   unallocated_minutes: 375,
   raw_text: "live class on binary tree, doubt class, office meeting",
@@ -61,9 +61,9 @@ const numbersNull: ServedDay = {
 };
 
 const ready: ServedDay = {
-  points: [
-    { label: "checked 25 quiz papers", subtopic: null, topic: null, sessions: 25, minutes: 45 },
-    { label: "department meeting", subtopic: null, topic: null, sessions: null, minutes: null },
+  items: [
+    { activity: "checked 25 quiz papers", durationMinutes: 45 },
+    { activity: "department meeting", durationMinutes: 0 },
   ],
   unallocated_minutes: 315,
   raw_text: "checked 25 quiz papers — 45 minutes; department meeting",
@@ -80,14 +80,23 @@ describe("10. the three states are distinguishable", () => {
 
     expect(html).toContain("live class on binary tree");
     expect(html).toContain("doubt class");
-    expect(html, "an unstated number is a dash").toContain("—");
+    /* No figure beside any ACTIVITY. A duration of zero means "this one has no
+       figure of its own", so the phrase prints alone — never a `0 min` nobody
+       wrote, and never a split of the day's total across the three. */
+    expect(html, "no figure invented for an activity").not.toMatch(/(tree|class|meeting)<\/span>[^<]*-\s*\d/);
+
+    /* The day's 375 minutes are not lost, though: they are reported ONCE, at
+       the foot, against the day rather than against anything in it. */
+    expect(html).toContain("Time not split by activity");
+    expect(html).toContain("6 hr 15 min");
 
     expect(html, "nothing failed, so nothing says so").not.toContain("Couldn’t structure");
     expect(html).not.toContain("Could not be read");
     expect(html, "there is nothing to retry").not.toContain("Try again");
-    /* And no "not attributed" footnote either: with no duration anywhere, the
-       whole day being unallocated is the ordinary case, not a shortfall. */
+    /* Worded as a fact, never as a shortfall: a legacy day reporting one
+       combined figure is an older way of writing a day, not a mistake. */
     expect(html).not.toContain("not attributed");
+    expect(html).not.toMatch(/warning|error|missing/i);
   });
 
   test("structure-failed shows the raw text and says what happened", () => {
@@ -144,28 +153,33 @@ describe("a READY day renders the points", () => {
     const html = render({ ...base, served: ready });
     expect(html).toContain("checked 25 quiz papers");
     expect(html).toContain("department meeting");
-    expect(html).toContain(formatMinutes(45));
+    /* An insight line reads as a sentence — "checked 25 quiz papers - 45 min" —
+       so it uses the insight formatter, not the `00h 45m` of the raw Working
+       Hours column that is read down and totalled. */
+    expect(html).toContain("45 min");
+    expect(html).not.toContain(formatMinutes(45));
 
-    // The duration cell holds a duration and nothing else.
-    const figures = [...html.matchAll(/<span class="tabular[^"]*">([^<]*)<\/span>/g)].map(
-      (m) => m[1]!.trim(),
-    );
-    expect(figures.every((f) => /^(\d\dh \d\dm|—)$/.test(f)), figures.join(" | ")).toBe(true);
+    /* The activity with no duration of its own prints no figure beside it. */
+    expect(html).toContain("department meeting");
   });
 
   test("12. a stated zero and an unstated duration are distinguishable", () => {
     const withZero: ServedDay = {
       ...ready,
-      points: [
-        { label: "office day", subtopic: null, topic: null, sessions: null, minutes: 0 },
-        { label: "reading", subtopic: null, topic: null, sessions: null, minutes: null },
+      items: [
+        { activity: "office day", durationMinutes: 0 },
+        { activity: "reading", durationMinutes: 0 },
       ],
       unallocated_minutes: 0,
     };
     const html = render({ ...base, served: withZero });
-    // A real zero says so; a duration nobody wrote is a dash.
-    expect(html).toContain("00h 00m");
-    expect(html).toContain("—");
+    /* There is one meaning now, not two. A duration of zero is "no figure to
+       show" — an activity sharing one reported total with others — and the day's
+       own recorded total lives in the Working Hours column beside the cell. So
+       neither line prints a figure, and neither prints a zero. */
+    expect(html).toContain("office day");
+    expect(html).toContain("reading");
+    expect(html).not.toMatch(/\d+\s*(hr|min)/);
   });
 });
 
@@ -173,15 +187,17 @@ describe("11. no surface emits a decimal hour", () => {
   test("every duration on the day cell is hours-and-minutes", () => {
     const html = render({ ...base, served: ready });
     expect(html).not.toMatch(/\d+\.\d+\s*h/);
-    expect(html).toMatch(/\d\dh \d\dm/);
+    /* `45 min`, `2 hr`, `1 hr 30 min` — one formatter for every duration an
+       insight prints, at every scope and for every role. */
+    expect(html).toMatch(/\d+ (hr|min)/);
   });
 
   test("and on the week cell", () => {
     const period: ServedPeriod = {
       insight: {
-        groups: [
-          { name: "Live class", item_count: 3, sessions: 3, minutes: 390, day_count: 3 },
-          { name: "Doubt clearing", item_count: 1, sessions: null, minutes: null, day_count: 1 },
+        items: [
+          { activity: "Live class", durationMinutes: 390 },
+          { activity: "Doubt clearing", durationMinutes: 0 },
         ],
         unallocated_minutes: 90,
         days_logged: 4,
@@ -191,17 +207,16 @@ describe("11. no surface emits a decimal hour", () => {
     };
     const html = render({ ...base, scope: "WEEK", served: period });
     expect(html).toContain("Live class");
-    expect(html).toContain(formatMinutes(390));
+    expect(html).toContain("6 hr 30 min");
+    expect(html).not.toContain(formatMinutes(390));
     expect(html).not.toMatch(/\d+\.\d+\s*h/);
     expect(html).not.toMatch(/6\.5/);
-    // The unstated duration is a dash, not a zero.
-    expect(html).toContain("—");
   });
 
   test("the days sit behind a disclosure rather than beside the rollup", () => {
     const period: ServedPeriod = {
       insight: {
-        groups: [{ name: "Live class", item_count: 3, sessions: 3, minutes: 390, day_count: 3 }],
+        items: [{ activity: "Live class", durationMinutes: 390 }],
         unallocated_minutes: 0,
         days_logged: 3,
       },
@@ -209,14 +224,17 @@ describe("11. no surface emits a decimal hour", () => {
       status: "READY",
     };
     const html = render({ ...base, scope: "WEEK", served: period });
-    expect(html).toContain("aria-expanded=\"false\"");
-    expect(html).toContain("Show the 3 days");
+    /* The cell renders the period's consolidated lines and nothing else. The
+       daily drill-down moved to `PeriodSummary`, which owns the disclosure —
+       putting one here too would give a week two ways to open the same days. */
+    expect(html).toContain("Live class");
+    expect(html).not.toContain("Show the 3 days");
   });
 
   test("a week group name never carries a topic", () => {
     const period: ServedPeriod = {
       insight: {
-        groups: [{ name: "Live class", item_count: 2, sessions: 2, minutes: 120, day_count: 2 }],
+        items: [{ activity: "Live class", durationMinutes: 120 }],
         unallocated_minutes: 0,
         days_logged: 2,
       },

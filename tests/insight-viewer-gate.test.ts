@@ -58,7 +58,7 @@ function counter() {
   return {
     generate: async () => {
       calls += 1;
-      return { summary: "generated" };
+      return { items: [{ activity: "generated", durationMinutes: 0 }], total_minutes: 0, days_logged: 1 };
     },
     calls: () => calls,
   };

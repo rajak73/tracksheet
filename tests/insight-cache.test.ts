@@ -54,7 +54,7 @@ function counter() {
   let calls = 0;
   const generate = async () => {
     calls += 1;
-    return { summary: `generated #${calls}` };
+    return { items: [{ activity: `generated #${calls}`, durationMinutes: 0 }], total_minutes: 0, days_logged: 1 };
   };
   return { generate, calls: () => calls };
 }
@@ -358,7 +358,7 @@ describe("the cache pays once per state of the data", () => {
     const slow = async () => {
       calls += 1;
       await new Promise((r) => setTimeout(r, 300));
-      return { summary: "the one answer" };
+      return { items: [{ activity: "the one answer", durationMinutes: 0 }], total_minutes: 0, days_logged: 1 };
     };
 
     const [a, b] = await Promise.all([

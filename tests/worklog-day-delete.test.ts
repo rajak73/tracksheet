@@ -62,11 +62,16 @@ describe("11. one call removes the day and its reading", () => {
   test("both go, and saying so twice is not an error", async () => {
     expect((await writeDay()).status).toBe(201);
 
-    /* A reading of the day, as extraction would leave one. Written directly
-       because extraction is not built yet — what is being tested is the delete,
-       and it must already be correct when extraction arrives. */
-    await prisma.dayExtraction.create({
-      data: {
+    /* A reading of the day, as extraction leaves one.
+    
+       Upserted, not created. Saving a day now schedules its own refresh, so by
+       the time this line runs the save has usually already produced a reading —
+       and a bare `create` then collides with it. That was a race the test won
+       only while the provider was slow enough to lose. */
+    await prisma.dayExtraction.upsert({
+      where: { instructorId_logDate: { instructorId, logDate: toDateOnly(DAY) } },
+      update: { sourceHash: "0".repeat(64) },
+      create: {
         instructorId,
         logDate: toDateOnly(DAY),
         sourceHash: "0".repeat(64),
