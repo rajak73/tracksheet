@@ -46,10 +46,12 @@ import {
   CardListItem,
   EmptyState,
   ErrorState,
+  FilterBar,
   PageHeader,
   Pagination,
   SearchInput,
-  StatTile,
+  StripStat,
+  SummaryStrip,
   Table,
   TableSkeleton,
   TableWrap,
@@ -61,7 +63,7 @@ import {
 } from "@/app/_components/ui";
 import { apiGet, useLoad } from "@/app/_lib/api";
 import { formatHours } from "@/app/_lib/format";
-import { IconPlus } from "@/app/_components/icons";
+import { IconPlus, IconUniversity, IconUser, IconUsers } from "@/app/_components/icons";
 
 type University = {
   id: string;
@@ -285,22 +287,47 @@ export default function AdminUniversitiesPage() {
           response carries no student-facing total to put in its place, so the
           card is gone rather than refilled with a number that answers a
           different question. */}
-      {data.overview ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <StatTile label="Total universities" value={data.overview.totalUniversities} />
-          <StatTile label="Total managers" value={data.overview.totalManagers} />
-          <StatTile label="Total instructors" value={data.overview.totalInstructors} />
+      {/* ── One filter bar, always visible ────────────────────────────────
+          The search box used to float bare on the canvas above the table, and
+          only appeared once there were five universities — so the screen
+          changed shape as the network grew. It is now the same bordered bar
+          every other list screen carries, always. */}
+      <FilterBar
+        isFiltered={Boolean(query.trim())}
+        clearLabel="Clear"
+        onClear={() => setQueryAndResetPage("")}
+      >
+        <div className="min-w-[14rem] flex-1">
+          <SearchInput
+            label="Search universities"
+            value={query}
+            onChange={setQueryAndResetPage}
+            placeholder="Search by name or code…"
+          />
         </div>
-      ) : null}
+      </FilterBar>
 
-      {data.total > 4 || query.trim() ? (
-        <SearchInput
-          label="Search universities"
-          value={query}
-          onChange={setQueryAndResetPage}
-          placeholder="Search by name or code…"
-          className="max-w-sm"
-        />
+      {data.overview ? (
+        <SummaryStrip>
+          <StripStat
+            icon={<IconUniversity size={20} />}
+            chip="primary"
+            value={data.overview.totalUniversities}
+            label="universities"
+          />
+          <StripStat
+            icon={<IconUser size={20} />}
+            chip="neutral"
+            value={data.overview.totalManagers}
+            label="managers"
+          />
+          <StripStat
+            icon={<IconUsers size={20} />}
+            chip="neutral"
+            value={data.overview.totalInstructors}
+            label="instructors"
+          />
+        </SummaryStrip>
       ) : null}
 
       <Card>
@@ -312,7 +339,7 @@ export default function AdminUniversitiesPage() {
             action={<ButtonLink href="/admin/universities/new">Create a university</ButtonLink>}
           />
         ) : rows.length === 0 ? (
-          <EmptyState title="No university matches that search" />
+          <EmptyState title="No matching universities" />
         ) : (
           <>
             <div className="hidden md:block">

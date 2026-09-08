@@ -12,5 +12,12 @@
 import { WorklogScreen } from "@/app/_components/WorklogScreen";
 
 export default function AdminWorklogPage() {
-  return <WorklogScreen description="Review and filter instructor activity across every university." />;
+  return <WorklogScreen
+      title="Organization Worklogs"
+      description="Review worklog activity across the network."
+      /* Adds the Manager and University columns and the two selects that
+         filter on them. It changes presentation only — who is in the answer is
+         decided by the session's scope on the server. */
+      scope="organization"
+    />;
 }

@@ -32,6 +32,7 @@ import {
   SearchInput,
   Select,
   Table,
+  Skeleton,
   TableSkeleton,
   TableWrap,
   TBody,
@@ -268,7 +269,7 @@ export default function AdminStaffPage() {
           />
           {data.staff.length === 0 ? (
             <EmptyState
-              title="No staff match these filters"
+              title="No matching staff"
               description={
                 status === "active"
                   ? "Try the Former or All status filter — nobody is hidden, only filtered."
@@ -540,8 +541,10 @@ function DepartureDialog({
                 : `${person.rosterSize} instructor${person.rosterSize === 1 ? "" : "s"} report to them today. Without a successor those records would belong to nobody.`
             }
           >
+            {/* A skeleton shaped like the select it becomes, per the shared
+                loading rule — not a sentence where a control is about to be. */}
             {managers.loading ? (
-              <p className="text-sm text-muted">Loading managers…</p>
+              <Skeleton className="h-10 w-full" />
             ) : candidates.length === 0 ? (
               <p className="text-sm text-danger-text">
                 There is no other manager in this university. Create one before recording this

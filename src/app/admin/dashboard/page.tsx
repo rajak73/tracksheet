@@ -59,6 +59,17 @@ import { Avatar } from "@/app/_components/AccountDialogs";
 import { apiGet, useLoad } from "@/app/_lib/api";
 import { useUniversityToday } from "@/app/_lib/zone";
 import { formatDayAs, formatHours } from "@/app/_lib/format";
+import {
+  IconAlert,
+  IconCheck,
+  IconClock,
+  IconSettings,
+  IconUniversity,
+  IconUser,
+  IconUsers,
+} from "@/app/_components/icons";
+import { weekOf } from "@/domain/periods";
+import type { CoverageState } from "@/domain/worklog-coverage";
 
 /* ── What the endpoint returns ────────────────────────────────────────────── */
 
@@ -68,6 +79,9 @@ type Dashboard = {
   totals: {
     employees: number;
     instructors: number;
+    /** Additive on the route — counted in the database, never in the browser. */
+    managers: number;
+    universities: number;
     submittedToday: number;
     pendingToday: number;
     monthHours: number;
@@ -142,6 +156,41 @@ export default function AdminDashboardPage() {
   );
   const { data, error, loading, reload } = useLoad(load, `admin-dashboard:${today}`);
 
+  /* ── This week's worklog coverage, across the network ───────────────────
+   * The same tally the Organization Worklogs screen carries, read from the same
+   * endpoint over the same seven days — so the dashboard and the sheet cannot
+   * report a different number of missing worklogs. Nothing new is computed
+   * server-side for it: `coverageTally` is already in that response.
+   *
+   * `rows=cells&limit=1` because only the tally is wanted. The tally is counted
+   * over the WHOLE authorised roster on the server regardless of the page size,
+   * so asking for one row costs one row and still answers for everybody.
+   *
+   * Allowed to fail quietly. Coverage is a second reading beside the head
+   * counts above, and a dashboard that refuses to render because a secondary
+   * figure timed out is worse than one that shows the figures it has. */
+  const week = useMemo(() => weekOf(today), [today]);
+  const coverageLoad = useCallback(
+    () =>
+      apiGet<{ coverageTally: Record<CoverageState, number> }>(
+        `/api/manager/worklog?from=${week[0]}&to=${week[week.length - 1]}&rows=cells&limit=1`,
+        "Could not read coverage.",
+      ).catch(() => null),
+    [week],
+  );
+  const coverageData = useLoad(coverageLoad, `admin-dashboard-coverage:${week[0]}`);
+  const tally = coverageData.data?.coverageTally ?? null;
+
+  /* ── The two percentages the reference prints on those tiles ────────────
+   * Out of the people the tally actually classified — COMPLETE plus MISSING —
+   * rather than out of the whole roster. Dividing by everybody would let the
+   * two figures sum to less than 100% with no visible reason, because the
+   * people whose university has no configured week are in neither bucket and
+   * are reported separately for exactly that reason. */
+  const classified = tally ? tally.COMPLETE + tally.MISSING : 0;
+  const coveragePct = classified > 0 ? Math.round((tally!.COMPLETE / classified) * 100) : null;
+  const missingPct = classified > 0 ? Math.round((tally!.MISSING / classified) * 100) : null;
+
   const series = useMemo<TrendPoint[]>(
     () => (data?.series ?? []).map((p) => ({ label: shortDay(p.date), value: p.count })),
     [data],
@@ -186,35 +235,110 @@ export default function AdminDashboardPage() {
       {loading && !data ? (
         <StatGridSkeleton />
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <StatTile label="Total employees" value={data?.totals.employees ?? 0} />
+        /* ── What the network looks like ──────────────────────────────────
+           Instructors and universities are counts the overview already returns;
+           the hours are the month's, against last month's.
+
+           There are deliberately no "Managers" or "Universities" tiles. The
+           reference has both; this endpoint returns neither figure, and adding
+           a query for a dashboard number is exactly the backend work a visual
+           pass should not be doing. The Managers and Universities pages count
+           them properly, and both are one click away in the rail. */
+        /* ── The reference's four ──────────────────────────────────────────
+           Instructors, Managers, Universities, Total Logged Hours.
+
+           Managers and Universities are new, and are `prisma.count`s inside the
+           dashboard's existing `Promise.all` — not two more client requests,
+           and emphatically not the Managers list and the Universities list
+           fetched into the browser to have `.length` taken of them.
+
+           "Total employees" is gone from this row: it was instructors plus
+           managers, and printing a sum beside both of its own parts is a third
+           number that says nothing the first two did not. Today's and pending
+           submissions are gone from the row too — the month curve below plots
+           the first every day, and the second has its own named section further
+           down, where the people behind the number are. */
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile
-            label="Today's submissions"
-            value={data?.totals.submittedToday ?? 0}
-            hint={
-              data && data.totals.instructors > 0
-                ? `${Math.round((data.totals.submittedToday / data.totals.instructors) * 100)}% of instructors`
-                : undefined
-            }
+            icon={<IconUsers size={20} />}
+            chip="primary"
+            label="Instructors"
+            value={data?.totals.instructors ?? 0}
+            hint="Across all universities"
           />
           <StatTile
-            label="Pending submissions"
-            value={data?.totals.pendingToday ?? 0}
-            tone={(data?.totals.pendingToday ?? 0) > 0 ? "warning" : "neutral"}
-            hint={
-              data && data.totals.instructors > 0
-                ? `${Math.round((data.totals.pendingToday / data.totals.instructors) * 100)}% still to record`
-                : undefined
-            }
+            icon={<IconUser size={20} />}
+            chip="success"
+            label="Managers"
+            value={data?.totals.managers ?? 0}
+            hint="Active managers"
           />
           <StatTile
-            label={`Total work hours (${formatDayAs(data?.month.from ?? today, { month: "short" })})`}
+            icon={<IconUniversity size={20} />}
+            chip="primary"
+            label="Universities"
+            value={data?.totals.universities ?? 0}
+            hint="Partner universities"
+          />
+          <StatTile
+            icon={<IconClock size={20} />}
+            chip="primary"
+            label="Total Logged Hours"
             value={formatHours(data?.totals.monthHours ?? 0)}
+            hint={`${formatDayAs(data?.month.from ?? today, { month: "long" })} to date`}
             delta={hoursDelta ? `${hoursDelta.up ? "+" : ""}${hoursDelta.pct}% vs last month` : undefined}
             deltaTone={hoursDelta ? (hoursDelta.up ? "success" : "warning") : undefined}
           />
         </div>
       )}
+
+      {/* ── This week's coverage ───────────────────────────────────────────
+          Three counts of PEOPLE, never a score: how many have filed every day
+          expected of them this week, how many have not, and how many are in
+          neither bucket because their university has no configured working
+          week. The third is its own figure precisely so a configuration gap is
+          never reported as somebody's behaviour. */}
+      {/* ── The reference's second row ─────────────────────────────────────
+          The same metric card as the row above it, because the reference draws
+          them the same way. Three counts of PEOPLE, never a score: how many
+          filed every day expected of them this week, how many did not, and how
+          many are in neither bucket because their university has no configured
+          working week. The third is its own figure precisely so a configuration
+          gap is never reported as somebody's behaviour.
+
+          The reference's fourth tile here reports AI insight counts. It is not
+          drawn: a tile counting generated insights is the engineering panel
+          this product removed, under a friendlier label. */}
+      {tally ? (
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <StatTile
+            icon={<IconCheck size={20} />}
+            chip="success"
+            label="Complete Coverage"
+            value={tally.COMPLETE}
+            hint="Filed every expected day this week"
+            badge={coveragePct === null ? undefined : `${coveragePct}%`}
+            badgeTone="success"
+          />
+          <StatTile
+            icon={<IconAlert size={20} />}
+            chip={tally.MISSING > 0 ? "warning" : "neutral"}
+            label="Missing Worklogs"
+            value={tally.MISSING}
+            tone={tally.MISSING > 0 ? "warning" : "neutral"}
+            hint="Require follow-up"
+            badge={missingPct === null ? undefined : `${missingPct}%`}
+            badgeTone="warning"
+          />
+          <StatTile
+            icon={<IconSettings size={20} />}
+            chip="neutral"
+            label="Schedule Not Configured"
+            value={tally.UNKNOWN}
+            hint="Instructors affected"
+          />
+        </div>
+      ) : null}
 
       {/* ── The month, and what just happened ──────────────────────────────
           The curve is the shape of the month; the list beside it is the last

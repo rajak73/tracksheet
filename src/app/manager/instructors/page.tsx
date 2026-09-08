@@ -43,10 +43,12 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  FilterBar,
   PageHeader,
   SearchInput,
   Select,
-  StatTile,
+  StripStat,
+  SummaryStrip,
   Table,
   TableSkeleton,
   TableWrap,
@@ -58,6 +60,7 @@ import {
 import { ConfirmDialog, useToast } from "@/app/_components/interactive";
 import { apiGet, apiSend, fetchMe, useLoad } from "@/app/_lib/api";
 import { formatHours, humanizeCode } from "@/app/_lib/format";
+import { IconClock, IconUsers } from "@/app/_components/icons";
 import { type InstructorPerf } from "@/app/_components/PerformanceLists";
 
 type Instructor = {
@@ -198,61 +201,81 @@ export default function ManagerInstructorsPage() {
 
       {error ? <ErrorState message="Unable to load your roster" detail={error} onRetry={reload} /> : null}
 
+      {/* ── One filter bar, always visible ────────────────────────────────
+          The same bar every list screen in the product carries. These controls
+          used to sit inside the table card's header beside its title, which
+          gave this screen a different shape from the worklog screens beside it
+          in the same nav. */}
+      <FilterBar
+        isFiltered={Boolean(search.trim() || status !== "active" || sort !== "workingHoursAsc")}
+        clearLabel="Clear"
+        onClear={() => {
+          setSearch("");
+          setStatus("active");
+          setSort("workingHoursAsc");
+        }}
+      >
+        <div className="min-w-[14rem] flex-1">
+          <SearchInput
+            label="Search your roster"
+            value={search}
+            onChange={setSearch}
+            placeholder="Name, email or employee ID…"
+          />
+        </div>
+        <Field label="Status">
+          <Select value={status} onChange={(e) => setStatus(e.target.value)} className="min-w-32">
+            <option value="active">Active</option>
+            <option value="inactive">Former</option>
+            <option value="all">All</option>
+          </Select>
+        </Field>
+        <Field label="Sort by">
+          <Select value={sort} onChange={(e) => setSort(e.target.value)} className="min-w-52">
+            {SORTS.map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </FilterBar>
+
       {data ? (
         /* Two questions a roster can answer honestly: how many people report to
-           you, and how much of their week went to students. The tiles that used
-           to stand beside these counted "deliverable hours" — hours whose
+           you, and how much of their week went to students. The figures that
+           used to stand beside these counted "deliverable hours" — hours whose
            category happened to be named Deliverable Work, which excluded every
            lecture — and a headcount of instructors whose utilization band had
            slipped, which is a statement about recorded minutes rather than
            about teaching. Neither had an honest replacement, so neither is
            drawn. */
-        <div className="grid gap-4 sm:grid-cols-2">
-          <StatTile label="Assigned instructors" value={rows.length} />
-          <StatTile
-            label="Working Hours this week"
-            value={formatHours(totalWorkingHours)}
+        <SummaryStrip>
+          <StripStat
+            icon={<IconUsers size={20} />}
+            chip="primary"
+            value={rows.length}
+            label={rows.length === 1 ? "assigned instructor" : "assigned instructors"}
           />
-        </div>
+          <StripStat
+            icon={<IconClock size={20} />}
+            chip="success"
+            value={formatHours(totalWorkingHours)}
+            label="working hours this week"
+          />
+        </SummaryStrip>
       ) : null}
 
       <Card>
         <CardHeader
           title={data ? `${rows.length} instructor${rows.length === 1 ? "" : "s"}` : "Roster"}
-          actions={
-            <div className="flex flex-wrap items-end gap-2">
-              <SearchInput
-                label="Search your roster"
-                value={search}
-                onChange={setSearch}
-                placeholder="Name, email or employee ID…"
-                className="w-full sm:w-56"
-              />
-              <Field label="Status">
-                <Select value={status} onChange={(e) => setStatus(e.target.value)} className="min-w-32">
-                  <option value="active">Active</option>
-                  <option value="inactive">Former</option>
-                  <option value="all">All</option>
-                </Select>
-              </Field>
-              <Field label="Sort by">
-                <Select value={sort} onChange={(e) => setSort(e.target.value)} className="min-w-52">
-                  {SORTS.map(([v, l]) => (
-                    <option key={v} value={v}>
-                      {l}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
-          }
         />
 
         {loading && !data ? (
           <TableSkeleton cols={5} />
         ) : rows.length === 0 ? (
           <EmptyState
-            title={data?.rows.length ? "No instructor matches" : "Nobody reports to you yet"}
+            title={data?.rows.length ? "No matching instructors" : "Nobody reports to you yet"}
             description={
               data?.rows.length
                 ? "Adjust the search or filters."

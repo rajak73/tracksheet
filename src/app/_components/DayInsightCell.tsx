@@ -20,43 +20,71 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet } from "@/app/_lib/api";
 import { enqueueInsightFetch } from "@/app/_lib/insight-queue";
-
-/** One activity line, as the summariser returns it. */
-export type InsightItem = { activity: string; durationMinutes: number };
+import { formatInsightDuration } from "@/app/_components/PeriodSummary";
 
 /**
- * `1 hr`, `45 min`, `1 hr 30 min` — the compact form the column asks for.
+ * One activity line, as the summariser returns it.
  *
- * Zero returns an empty string: it means the activity shares one reported total
- * with others and has no figure of its own, so the phrase renders alone rather
- * than beside a `0 min` nobody wrote.
+ * The day cell renders `activity` and the duration and nothing else. The other
+ * fields are what a PERIOD reads: `aggregatePeriod` stores the action, the
+ * subject and the topics apart from the joined phrase, and a week or a month
+ * shows them in separate columns. They were always in the payload; the type
+ * simply did not admit them.
  */
-function formatDuration(minutes: number): string {
-  const total = Math.max(0, Math.round(minutes));
-  if (total === 0) return "";
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  if (h === 0) return `${m} min`;
-  return m === 0 ? `${h} hr` : `${h} hr ${m} min`;
-}
+export type InsightItem = {
+  activity: string;
+  durationMinutes: number;
+  action?: string | null;
+  subject?: string | null;
+  topics?: string[];
+  subtopics?: string[];
+};
 
-/** The list itself, shared by the day cell and the period cell. */
-function InsightList({ items }: { items: InsightItem[] }) {
+/* One formatter for every duration an insight prints, day through month. It
+   lives with the period summary because that is where the same figure has to
+   read identically beside a week's and a month's; a second copy here is exactly
+   how `1 hr 30 min` and `01h 30m` came to sit on adjacent screens before. */
+const formatDuration = formatInsightDuration;
+
+/**
+ * The list itself, shared by the day cell and the period cell.
+ *
+ * ── The line underneath ───────────────────────────────────────────────────
+ * `unallocated` is time the record could not attribute to any one activity:
+ * a line written as "java class, doubt session, meeting" against a single
+ * figure. Those activities are real and are listed; the figure belongs to the
+ * LINE, not to any of them, so it is reported once at the foot rather than
+ * repeated beside each one — which would claim each activity took the whole of
+ * it.
+ *
+ * Stated plainly and quietly. It is an older way of writing a day, not a
+ * mistake, and styling it as a warning would ask people to fix records that are
+ * not broken.
+ */
+function InsightList({ items, unallocated = 0 }: { items: InsightItem[]; unallocated?: number }) {
+  const combined = formatDuration(unallocated);
   return (
-    <ul className="min-w-[13rem] max-w-[24rem] space-y-0.5">
-      {items.map((item, i) => {
-        const duration = formatDuration(item.durationMinutes);
-        return (
-          <li key={`${item.activity}-${i}`} className="flex gap-1.5 text-sm leading-snug text-content">
-            <span aria-hidden className="select-none text-subtle">•</span>
-            <span>
-              {item.activity}
-              {duration ? <span className="text-muted"> - {duration}</span> : null}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="min-w-[13rem] max-w-[24rem]">
+      <ul className="space-y-0.5">
+        {items.map((item, i) => {
+          const duration = formatDuration(item.durationMinutes);
+          return (
+            <li key={`${item.activity}-${i}`} className="flex gap-1.5 text-sm leading-snug text-content">
+              <span aria-hidden className="select-none text-subtle">•</span>
+              <span>
+                {item.activity}
+                {duration ? <span className="text-muted"> - {duration}</span> : null}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {combined ? (
+        <p className="mt-1 text-xs leading-snug text-subtle">
+          Time not split by activity - <span className="tabular">{combined}</span>
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -71,6 +99,8 @@ export type ServedDay = {
   /** The day's recorded total, so the Total line can show it when no activity
    *  stated a duration — which is the common case on clock-range days. */
   total_minutes?: number;
+  /** Recorded time no single activity could claim. See `InsightList`. */
+  unallocated_minutes?: number;
   raw_text: string | null;
   generated_at: string | null;
   status: "READY" | "PENDING" | "FAILED" | "EMPTY";
@@ -84,6 +114,7 @@ export type ServedPeriod = {
     items?: InsightItem[];
     days_logged?: number;
     total_minutes?: number;
+    unallocated_minutes?: number;
   } | null;
   generated_at: string | null;
   status: "READY" | "PENDING" | "GENERATING" | "FAILED" | "EMPTY";
@@ -140,6 +171,14 @@ export function DayInsightCell({
    * insight query happened to win the race against the worklog query. */
   useEffect(() => {
     if (!served) return;
+    /* Synchronising React state with data that arrives from outside it, which
+       is what an effect is for. The rule's usual advice — derive it during
+       render — cannot apply here: this state is ALSO written by the cell's own
+       fetch and by the retry button, so deriving it from the prop would discard
+       whichever of those happened first.
+       
+       Same exemption, same reason, as `useLoad` in `_lib/api.ts`. */
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoaded(
       scope === "DAY"
         ? { kind: "day", data: served as ServedDay }
@@ -226,7 +265,7 @@ export function DayInsightCell({
        * total, and printing a figure twice invites a reader to check one
        * against the other. */
       if (d.items && d.items.length > 0) {
-        return <InsightList items={d.items} />;
+        return <InsightList items={d.items} unallocated={d.unallocated_minutes ?? 0} />;
       }
 
       /* No paragraph, but the day is READY — the summariser answered without
@@ -247,7 +286,12 @@ export function DayInsightCell({
        from its days — see `period-rollup.ts`. */
     const periodItems = loaded.data.insight?.items;
     if (periodItems && periodItems.length > 0) {
-      return <InsightList items={periodItems} />;
+      return (
+        <InsightList
+          items={periodItems}
+          unallocated={loaded.data.insight?.unallocated_minutes ?? 0}
+        />
+      );
     }
 
     /* Same as the day: READY with nothing written is only reachable for a

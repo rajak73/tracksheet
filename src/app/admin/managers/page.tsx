@@ -40,11 +40,13 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  FilterBar,
   PageHeader,
   SearchInput,
   Section,
   Select,
-  StatTile,
+  StripStat,
+  SummaryStrip,
   Table,
   TableSkeleton,
   TableWrap,
@@ -56,6 +58,7 @@ import {
 import { apiGet, useLoad } from "@/app/_lib/api";
 import { CreateStaffDialog } from "@/app/_components/CreateStaffDialog";
 import { formatHours } from "@/app/_lib/format";
+import { IconClock, IconUser, IconUsers } from "@/app/_components/icons";
 
 type ManagerRow = {
   id: string;
@@ -132,80 +135,107 @@ export default function AdminManagersPage() {
 
       {error ? <ErrorState message="Unable to load managers" detail={error} onRetry={reload} /> : null}
 
-      {data ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <StatTile label="Managers" value={rows.length} />
-          <StatTile
-            label="Instructors on a roster"
-            value={rows.reduce((n, m) => n + m.instructorCount, 0)}
-          />
-          <StatTile
-            label="Working Hours this week"
-            value={formatHours(rows.reduce((n, m) => n + m.workingHours, 0))}
+      {/* ── One filter bar, always visible ────────────────────────────────
+          The same bar every list screen in the product carries: the controls
+          that narrow the set, in one row, above the set they narrow. They used
+          to be crammed into the table card's header beside its title, which
+          gave this screen a different shape from every other list. */}
+      <FilterBar
+        isFiltered={Boolean(search.trim() || universityId || status !== "active")}
+        clearLabel="Clear"
+        onClear={() => {
+          setSearch("");
+          setUniversityId("");
+          setStatus("active");
+        }}
+        actions={
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => setOrder(order === "desc" ? "asc" : "desc")}
+            aria-label={`Sort ${order === "desc" ? "ascending" : "descending"}`}
+          >
+            {order === "desc" ? "Highest first" : "Lowest first"}
+          </Button>
+        }
+      >
+        <div className="min-w-[14rem] flex-1">
+          <SearchInput
+            label="Search managers"
+            value={search}
+            onChange={setSearch}
+            placeholder="Name, email, ID or university…"
           />
         </div>
+        <Field label="University">
+          <Select
+            value={universityId}
+            onChange={(e) => setUniversityId(e.target.value)}
+            className="min-w-40"
+          >
+            <option value="">All universities</option>
+            {(data?.universities ?? []).map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Status">
+          <Select value={status} onChange={(e) => setStatus(e.target.value)} className="min-w-32">
+            <option value="active">Active</option>
+            <option value="inactive">Deactivated</option>
+            <option value="all">All</option>
+          </Select>
+        </Field>
+        <Field label="Sort by">
+          <Select value={sort} onChange={(e) => setSort(e.target.value)} className="min-w-40">
+            {SORTS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </FilterBar>
+
+      {/* ── The summary strip ─────────────────────────────────────────────
+          The same band the worklog screens carry, in the same place: under the
+          filters, above the rows. Counts of what the filters left. */}
+      {data ? (
+        <SummaryStrip>
+          <StripStat
+            icon={<IconUser size={20} />}
+            chip="primary"
+            value={rows.length}
+            label={rows.length === 1 ? "manager" : "managers"}
+          />
+          <StripStat
+            icon={<IconUsers size={20} />}
+            chip="neutral"
+            value={rows.reduce((n, m) => n + m.instructorCount, 0)}
+            label="instructors on a roster"
+          />
+          <StripStat
+            icon={<IconClock size={20} />}
+            chip="success"
+            value={formatHours(rows.reduce((n, m) => n + m.workingHours, 0))}
+            label="working hours this week"
+          />
+        </SummaryStrip>
       ) : null}
 
       <Card>
         <CardHeader
           title={data?.period ? `Current week · ${data.period.from} to ${data.period.to}` : "Managers"}
-          actions={
-            <div className="flex flex-wrap items-end gap-2">
-              <SearchInput
-                label="Search managers"
-                value={search}
-                onChange={setSearch}
-                placeholder="Name, email, ID or university…"
-                className="w-full sm:w-56"
-              />
-              <Field label="University">
-                <Select
-                  value={universityId}
-                  onChange={(e) => setUniversityId(e.target.value)}
-                  className="min-w-40"
-                >
-                  <option value="">All universities</option>
-                  {(data?.universities ?? []).map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Status">
-                <Select value={status} onChange={(e) => setStatus(e.target.value)} className="min-w-32">
-                  <option value="active">Active</option>
-                  <option value="inactive">Deactivated</option>
-                  <option value="all">All</option>
-                </Select>
-              </Field>
-              <Field label="Sort by">
-                <Select value={sort} onChange={(e) => setSort(e.target.value)} className="min-w-40">
-                  {SORTS.map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() => setOrder(order === "desc" ? "asc" : "desc")}
-                aria-label={`Sort ${order === "desc" ? "ascending" : "descending"}`}
-              >
-                {order === "desc" ? "Highest first" : "Lowest first"}
-              </Button>
-            </div>
-          }
         />
 
         {loading && !data ? (
           <TableSkeleton cols={7} />
         ) : rows.length === 0 ? (
           <EmptyState
-            title="No managers match"
+            title="No matching managers"
             description="Adjust the search or filters, or add a manager from a university."
           />
         ) : (

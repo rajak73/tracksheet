@@ -1,30 +1,320 @@
-import { redirect } from "next/navigation";
+"use client";
 
 /**
- * The instructor has one screen, and it is the work log.
+ * The instructor's home: where they stand today and this week.
  *
- * ── Why this is a redirect and not a deletion ─────────────────────────────
- * This route was the instructor's dashboard: the day written as sentences for a
- * model to read, a week clock, a month sheet. The client's design replaced all
- * of it with one table and a four-field form, so the screen is gone — but the
- * address is not, because it is in browser histories, in bookmarks, and in
- * whatever links were sent while it existed. Answering those with a redirect
- * costs nothing; answering them with a 404 makes somebody think the system
- * broke.
+ * ── Every figure here already exists ──────────────────────────────────────
+ * Nothing on this page is computed by a model, and nothing on it starts a
+ * generation. Three reads, all of them ones the product already serves:
  *
- * `DailyRoutineBox` is still in the tree and has no caller. It is left rather
- * than removed while the instructor side settles: the week clock has no
- * equivalent on the new screen, and folding it in is easier from working code
- * than from a diff.
+ *   /api/activities            today's row — was it filed, and for how long
+ *   /api/worklog/coverage      this week's expected days against filed ones
+ *   /api/instructors/:id/insight  the week's canonical activity lines
  *
- * `InstructorSheet` was kept on the same reasoning and has now been deleted,
- * because the reasoning stopped applying. It read `activityType.code` for its
- * category colours and merged its rows through `rollUp` — a payload shape and a
- * grouping that no longer exist. It was not working code any more; it was a
- * 463-line description of a data model the product has left, and reading a
- * month view out of it would have been slower than writing one. `WorklogNotices`
- * was removed earlier and is named here only because this note used to.
+ * The insight read is the SAME canonical week the worklog screen shows. It is
+ * read, never generated: `canGenerate` is off, so opening the dashboard cannot
+ * put a request on the provider. A dashboard that quietly generated a summary
+ * for whoever loaded it would be the most expensive page in the product.
+ *
+ * ── And no prose about how somebody is doing ──────────────────────────────
+ * The reference for this screen carries congratulatory lines praising the
+ * reader's consistency. They are not here. The product's contract is what was done, what it
+ * covered, and how long it took; "great" is a judgement, and one nobody asked
+ * this system to make. Coverage is stated as the two counts it is — 5 of 5 —
+ * and the reader draws their own conclusion.
  */
-export default function InstructorDashboardRedirect() {
-  redirect("/instructor/worklog");
+
+import { useCallback, useMemo, useState } from "react";
+import Link from "next/link";
+import { apiGet, fetchMe, useLoad } from "@/app/_lib/api";
+import { useUniversityToday, useUniversityZone } from "@/app/_lib/zone";
+import { weekOf } from "@/domain/periods";
+import { formatDayAs } from "@/app/_lib/format";
+import {
+  ButtonLink,
+  Card,
+  CardBody,
+  CardHeader,
+  EmptyState,
+  ErrorState,
+  StatGridSkeleton,
+  StatTile,
+} from "@/app/_components/ui";
+import { CoverageRing } from "@/app/_components/CoverageRing";
+import {
+  coverageLabel,
+  coverageMetricLabel,
+  formatInsightDuration,
+  summaryLines,
+  type Coverage,
+} from "@/app/_components/PeriodSummary";
+import type { ServedPeriod } from "@/app/_components/DayInsightCell";
+import {
+  IconActivity,
+  IconCheck,
+  IconClock,
+  IconInsight,
+} from "@/app/_components/icons";
+
+type DayRow = { logDate: string; workingMinutes: number };
+
+export default function InstructorDashboardPage() {
+  const today = useUniversityToday();
+  const week = useMemo(() => weekOf(today), [today]);
+  const weekFrom = week[0]!;
+  const weekTo = week[week.length - 1]!;
+
+  const [instructorId, setInstructorId] = useState<string | null>(null);
+  const meLoad = useCallback(async () => {
+    const me = await fetchMe();
+    setInstructorId(me.user.instructorId ?? null);
+    return me.user.instructorId ?? null;
+  }, []);
+  useLoad(meLoad, "instructor-dashboard-me");
+
+  /* Today's row, from the same endpoint the worklog table reads. */
+  const todayLoad = useCallback(
+    () =>
+      apiGet<{ days: DayRow[] }>(
+        `/api/activities?from=${today}&to=${today}&limit=50`,
+        "Could not read today.",
+      ),
+    [today],
+  );
+  const todayData = useLoad(todayLoad, `instructor-dashboard-today:${today}`);
+
+  const coverageLoad = useCallback(
+    () =>
+      apiGet<{ coverage: Record<string, Coverage> }>(
+        `/api/worklog/coverage?from=${weekFrom}&to=${weekTo}`,
+        "Could not read coverage.",
+      ).catch(() => ({ coverage: {} as Record<string, Coverage> })),
+    [weekFrom, weekTo],
+  );
+  const coverageData = useLoad(coverageLoad, `instructor-dashboard-cover:${weekFrom}`);
+
+  /* READ ONLY. `canGenerate` has no equivalent on this endpoint, so the read
+     simply never asks for one — the week is whatever the record already holds,
+     and a Pending week stays Pending here rather than being generated by the
+     act of opening a dashboard. */
+  const weekLoad = useCallback(async () => {
+    if (!instructorId) return null;
+    return apiGet<ServedPeriod>(
+      `/api/instructors/${instructorId}/insight?scope=WEEK&from=${weekFrom}&to=${weekTo}`,
+      "Could not read this week.",
+    ).catch(() => null);
+  }, [instructorId, weekFrom, weekTo]);
+  const weekData = useLoad(weekLoad, `instructor-dashboard-week:${instructorId}:${weekFrom}`);
+
+  /* ── Whose morning it is ────────────────────────────────────────────────
+   * The name comes from the session, through the same `fetchMe` the page
+   * already calls for the instructor id — no second request, and nothing
+   * hardcoded.
+   *
+   * The HOUR comes from the university's zone, not the browser's. The first
+   * version of this read the hour off a local Date, and `timezone-boundaries`
+   * caught it: a day boundary in this product belongs to the university, and
+   * "the viewer's own morning" is exactly the reasoning that rule exists to
+   * refuse. An instructor travelling, or a manager in another country, would
+   * otherwise be greeted by their hotel's clock while every date on the page
+   * came from the campus.
+   *
+   * `Intl.DateTimeFormat` with the zone rather than a local getter, which is
+   * both the correct answer and the one that rule permits. */
+  const [firstName, setFirstName] = useState("");
+  const nameLoad = useCallback(async () => {
+    const me = await fetchMe();
+    setFirstName(me.user.name.trim().split(/\s+/)[0] ?? "");
+    return null;
+  }, []);
+  useLoad(nameLoad, "instructor-dashboard-name");
+
+  const zone = useUniversityZone();
+  const greeting = useMemo(() => {
+    const hour = Number(
+      new Intl.DateTimeFormat("en-GB", {
+        hour: "numeric",
+        hour12: false,
+        timeZone: zone ?? "UTC",
+      }).format(new Date()),
+    );
+    return hour < 12 ? "Good morning," : hour < 17 ? "Good afternoon," : "Good evening,";
+  }, [zone]);
+
+  const todayRow = (todayData.data?.days ?? []).find((d) => d.logDate === today) ?? null;
+  const coverage = instructorId ? (coverageData.data?.coverage?.[instructorId] ?? null) : null;
+  const insight = weekData.data?.insight ?? null;
+  const lines = weekData.data?.status === "READY" ? summaryLines(insight?.items ?? [], "WEEK") : [];
+
+  if (todayData.error) {
+    return <ErrorState message={todayData.error} onRetry={todayData.reload} />;
+  }
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* ── The greeting band ─────────────────────────────────────────────
+          The reference opens on one, and it carries exactly two true things:
+          who is signed in, and what day it is. No figures — every number on
+          this page has a card of its own below, and repeating one here would
+          give the reader two places to check the same fact.
+
+          No illustration and no slogan panel: both belong to the reference's
+          own brand, and neither is an asset this repository has. */}
+      <div className="rounded-card border border-line bg-primary-subtle px-6 py-5">
+        <p className="text-xs font-semibold uppercase tracking-wide text-primary-text">
+          {greeting}
+        </p>
+        <h2 className="mt-1 text-2xl font-bold tracking-tight text-content">
+          {firstName || "Welcome"}
+        </h2>
+        <p className="mt-1 text-sm text-muted">
+          {formatDayAs(today, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
+        </p>
+      </div>
+
+      {/* ── The three figures ─────────────────────────────────────────────
+          Today's state, today's hours, the week's hours, and the week's
+          coverage — the four things a person opening this page is checking. */}
+      {todayData.loading && !todayData.data ? (
+        <StatGridSkeleton />
+      ) : (
+        /* ── Three, as the reference draws them ─────────────────────────
+           Today's state, today's hours, and the week — with the coverage ring
+           riding on the week's own card rather than standing as a fourth.
+           Coverage IS a fact about the week, and a separate tile made the row
+           read as four unrelated numbers instead of three answers.
+
+           The ring keeps its counts beside it. "100%" alone cannot say whether
+           that is five days of five or forty of forty. */
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <StatTile
+            icon={<IconCheck size={20} />}
+            chip={todayRow ? "success" : "warning"}
+            label="Today's Worklog"
+            value={todayRow ? "Submitted" : "Not submitted"}
+            tone={todayRow ? "success" : "warning"}
+            hint={formatDayAs(today, { weekday: "long", day: "numeric", month: "long" })}
+          />
+          <StatTile
+            icon={<IconClock size={20} />}
+            chip="primary"
+            label="Hours Logged Today"
+            value={todayRow ? formatInsightDuration(todayRow.workingMinutes) || "0 hr" : "0 hr"}
+            hint={`${formatDayAs(weekFrom, { day: "numeric", month: "short" })} – ${formatDayAs(weekTo, { day: "numeric", month: "short" })}`}
+          />
+          <StatTile
+            icon={<IconActivity size={20} />}
+            chip="primary"
+            label="This Week"
+            value={formatInsightDuration(insight?.total_minutes ?? 0) || "0 hr"}
+            hint={`${coverageLabel(coverage, insight?.days_logged ?? 0)} ${coverageMetricLabel(coverage)}`}
+            trailing={<CoverageRing coverage={coverage} />}
+          />
+        </div>
+      )}
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        {/* ── What the week went on ───────────────────────────────────────
+            The canonical week, in the order the aggregation returns it — which
+            is by time, heaviest first. No ranking of this page's own. */}
+        <Card>
+          <CardHeader
+            title="Main work this week"
+            actions={
+              <Link
+                href="/instructor/worklog?view=week"
+                className="text-xs font-medium text-primary-text underline underline-offset-2 hover:no-underline"
+              >
+                View all
+              </Link>
+            }
+          />
+          <CardBody>
+            {lines.length === 0 ? (
+              <EmptyState
+                title="Nothing summarised yet"
+                description="Once this week's worklogs are read, the activities they cover appear here."
+              />
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {lines.slice(0, 5).map((line, i) => (
+                  <li
+                    key={`${line.head}-${i}`}
+                    className="flex items-start justify-between gap-4 rounded-control border border-line-subtle bg-sunken px-3.5 py-3"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-content">{line.head}</span>
+                      {line.context.length > 0 ? (
+                        <span className="mt-0.5 block text-xs text-muted">
+                          {line.context.join(", ")}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="tabular shrink-0 text-sm font-semibold text-content">
+                      {formatInsightDuration(line.minutes)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardBody>
+        </Card>
+
+        {/* ── The stored reading of the week ──────────────────────────────
+            The reference calls this card AI Insight and fills it with prose —
+            praise for the reader's consistency and performance. The name is right
+            and the contents are not: this product's insight is a canonical
+            reading of what was filed, and the card states exactly that. Counts
+            and durations, from the stored week. No sentence grading the
+            person, because nothing in this system is entitled to write one. */}
+        <Card>
+          <CardHeader
+            title="AI Insight"
+            description={
+              weekData.data?.status === "READY"
+                ? "This week, as read from your worklogs."
+                : undefined
+            }
+          />
+          <CardBody>
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center gap-3 rounded-control border border-line-subtle bg-primary-subtle px-3.5 py-3">
+                <span
+                  aria-hidden
+                  className="grid size-9 shrink-0 place-items-center rounded-control bg-surface text-primary"
+                >
+                  <IconInsight size={20} />
+                </span>
+                <span className="min-w-0 text-sm text-content">
+                  <span className="tabular font-semibold">
+                    {coverageLabel(coverage, insight?.days_logged ?? 0)}
+                  </span>{" "}
+                  {coverageMetricLabel(coverage).toLowerCase()}, and{" "}
+                  <span className="tabular font-semibold">
+                    {formatInsightDuration(insight?.total_minutes ?? 0) || "0 hr"}
+                  </span>{" "}
+                  recorded.
+                </span>
+              </div>
+
+              {coverage && coverage.missingDates.length > 0 ? (
+                <p className="text-xs text-muted">
+                  Not yet filed:{" "}
+                  <span className="tabular text-content">
+                    {coverage.missingDates
+                      .map((d) => formatDayAs(d, { day: "numeric", month: "short" }))
+                      .join(", ")}
+                  </span>
+                </p>
+              ) : null}
+
+              <ButtonLink href="/instructor/worklog" className="w-full justify-center">
+                View my worklog
+              </ButtonLink>
+            </div>
+          </CardBody>
+        </Card>
+      </div>
+    </div>
+  );
 }

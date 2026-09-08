@@ -15,13 +15,26 @@
  * by the person who did the work rather than inferred afterwards — and nobody
  * types their activities twice.
  */
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { formatMinutes } from "@/app/_lib/format";
 
 /** What one bullet has beside it. Blank Quantity is not zero — see below. */
-export type LineNumbers = { quantity: string; hr: string; min: string };
+export type LineNumbers = {
+  quantity: string;
+  hr: string;
+  min: string;
+  /**
+   * An optional note about THIS activity — what the meeting was about, which
+   * unit the class covered.
+   *
+   * Separate from the day's Remarks box, and the separation is the point. A day
+   * remark describes the day; a note describes one line of it, which is why a
+   * note can safely sharpen that line's label and a day remark never could.
+   */
+  remark: string;
+};
 
-export const emptyNumbers = (): LineNumbers => ({ quantity: "", hr: "", min: "" });
+export const emptyNumbers = (): LineNumbers => ({ quantity: "", hr: "", min: "", remark: "" });
 
 const BULLET = "• ";
 
@@ -76,9 +89,19 @@ export function DeliverableFields({
   const indexes = lineIndexes(deliverable);
   const lines = parseLines(deliverable);
 
-  const at = (i: number) => numbers[i] ?? emptyNumbers();
+  const at = (i: number): LineNumbers => ({ ...emptyNumbers(), ...numbers[i] });
   const set = (i: number, patch: Partial<LineNumbers>) =>
     onNumbersChange({ ...numbers, [i]: { ...at(i), ...patch } });
+
+  /* ── The note stays out of the way until it is wanted ────────────────────
+   *
+   * A text box on every row would turn a four-column form into a wall, and
+   * most activities need no note at all. So a row shows a small control, and
+   * the field appears when somebody asks for it — or on its own for a row that
+   * already has one, because a note nobody can see is a note nobody can
+   * correct. */
+  const [opened, setOpened] = useState<number[]>([]);
+  const noteOpen = (i: number) => opened.includes(i) || at(i).remark.trim() !== "";
 
   /** Enter continues the list rather than dropping out of it. */
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -135,6 +158,7 @@ export function DeliverableFields({
         <span className="mb-1.5 block text-sm font-semibold text-content">Deliverable Quantity</span>
         <span className="mb-1.5 block text-xs text-muted">
           How many of each, and how long. Leave a number blank if you did not count it.
+          A note is optional and describes that one activity.
         </span>
 
         {lines.length === 0 ? (
@@ -150,12 +174,15 @@ export function DeliverableFields({
               <span className="w-20 shrink-0 text-right">Quantity</span>
               <span className="w-12 shrink-0 text-right">Hr</span>
               <span className="w-12 shrink-0 text-right">Min</span>
+              <span className="w-16 shrink-0 text-right">Note</span>
             </div>
             {lines.map((line, position) => {
               const index = indexes[position]!;
               const n = at(index);
+              const open = noteOpen(index);
               return (
-                <div key={index} className="flex items-center gap-3">
+                <div key={index}>
+                <div className="flex items-center gap-3">
                   {/* The activity as written, not re-typed. Read-only: this is a
                       reflection of the box above, and editing it in two places
                       is how the two drift apart. `min-w-0` so it truncates
@@ -185,6 +212,29 @@ export function DeliverableFields({
                       className={`w-12 shrink-0 ${underlined}`}
                     />
                   ))}
+                  {/* Opens the field below rather than being one. A row that
+                      already has a note keeps it open, so there is no way to
+                      leave one written and invisible. */}
+                  <button
+                    type="button"
+                    onClick={() => setOpened((was) => (was.includes(index) ? was : [...was, index]))}
+                    aria-expanded={open}
+                    className="w-16 shrink-0 text-right text-xs text-primary-text underline underline-offset-2 hover:no-underline disabled:text-subtle disabled:no-underline"
+                    disabled={open}
+                  >
+                    {open ? "Note" : "Add note"}
+                  </button>
+                </div>
+                {open ? (
+                  <input
+                    aria-label={`Note for ${line}`}
+                    value={n.remark}
+                    maxLength={500}
+                    onChange={(e) => set(index, { remark: e.target.value })}
+                    placeholder="What it was about — optional"
+                    className="mt-1 mb-1 w-full rounded-control border border-line bg-surface px-2 py-1 text-xs text-content placeholder:text-subtle focus:border-primary focus:outline-none"
+                  />
+                ) : null}
                 </div>
               );
             })}

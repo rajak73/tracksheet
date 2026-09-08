@@ -45,11 +45,19 @@ import { dateIn, formatDayAs, todayISO, todayIn } from "@/app/_lib/format";
    is no reading on this screen any more; the three text columns print what is
    in the three boxes. Both still serve the manager's sheet. */
 import { workingHours as workingHoursCell } from "@/domain/worklog-report";
-import { addDays, weekOf } from "@/domain/periods";
+import { addDays, weekOf, weeksOfMonth } from "@/domain/periods";
 import { buildDayRow, type DayRow } from "@/domain/worklog-day-rows";
 import { Dialog, useToast } from "@/app/_components/interactive";
-import { EmptyState, ErrorState, TableSkeleton } from "@/app/_components/ui";
+import { Button, EmptyState, ErrorState, TableSkeleton } from "@/app/_components/ui";
 import { DayInsightCell } from "@/app/_components/DayInsightCell";
+import { InstructorDayDetail } from "@/app/_components/InstructorDayDetail";
+import {
+  PeriodMetrics,
+  PeriodRow,
+  PeriodSummary,
+  type Coverage,
+} from "@/app/_components/PeriodSummary";
+import { MAX_RANGE_DAYS, spanDays } from "@/server/http/date-range";
 
 /** Rows on a page of the report. A ROW is a day, a week or a month. */
 const PAGE_SIZE = 10;
@@ -143,13 +151,37 @@ function bulleted(text: string): string {
  */
 function numbersFromDay(day?: Row | null): Record<number, LineNumbers> {
   const rows = parseActivities(day?.activities);
-  if (!rows) return {};
+  if (!rows) {
+    /* ── A legacy day, reopened ────────────────────────────────────────────
+     *
+     * These have no per-activity numbers to return, and opening the boxes
+     * blank looked like the honest thing to do. It was not: the total is
+     * recomputed from the boxes on save, so reopening an old day and pressing
+     * Save — changing nothing — wrote a working total of ZERO over the hours
+     * that had actually been recorded.
+     *
+     * When the day is a SINGLE line there is nothing to guess. One line is one
+     * activity, and the day's own total is that activity's duration; putting it
+     * back is returning what was stored, not inventing a split. Written across
+     * several lines the split genuinely is unknown, so those stay blank and the
+     * instructor states the numbers themselves — which is the whole point of
+     * editing an old day into structured activities. */
+    const text = (day?.deliverable ?? "").trim();
+    const total = day?.workingMinutes ?? 0;
+    if (text === "" || total <= 0 || text.includes("\n")) return {};
+    return {
+      0: { quantity: "", hr: String(Math.floor(total / 60)), min: String(total % 60), remark: "" },
+    };
+  }
   const out: Record<number, LineNumbers> = {};
   rows.forEach((r, i) => {
     out[i] = {
       quantity: r.quantity === null ? "" : String(r.quantity),
       hr: String(Math.floor(r.minutes / 60)),
       min: String(r.minutes % 60),
+      /* Back into the box it was typed in, so an edit shows the note rather
+         than silently dropping it on the next save. */
+      remark: r.remark ?? "",
     };
   });
   return out;
@@ -167,6 +199,7 @@ function toActivities(draft: Draft) {
       quantity: n.quantity.trim() === "" ? null : Number(n.quantity),
       hr: n.hr.trim() === "" ? 0 : Number(n.hr),
       min: n.min.trim() === "" ? 0 : Number(n.min),
+      remark: (n.remark ?? "").trim(),
     };
   });
 }
@@ -225,6 +258,24 @@ const emptyDraft = (today?: string): Draft => ({
 const defaultDayRange = (zone?: string | null) => {
   const end = todayIn(zone);
   return { from: addDays(end, -(PAGE_SIZE - 1)), to: end };
+};
+
+/** The first and last day of the month a date falls in. */
+const monthRange = (date: string) => {
+  const [y, m] = date.split("-").map(Number);
+  const last = new Date(Date.UTC(y!, m!, 0)).getUTCDate();
+  const mm = String(m).padStart(2, "0");
+  return { from: `${y}-${mm}-01`, to: `${y}-${mm}-${String(last).padStart(2, "0")}` };
+};
+
+/** `2026-09` → `September 2026`, the heading a month card carries. */
+const monthLabel = (month: string) => {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y!, (m ?? 1) - 1, 1)).toLocaleString("en-GB", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 };
 
 /** Monday and Sunday of the week a date falls in, as the two filters read them. */
@@ -331,13 +382,36 @@ export default function WorkLogHistoryPage() {
    * is nothing left to move an anchor, and one that cannot move is just a
    * second, stale source of truth beside the filters. */
   const [q, setQ] = useQueryState({ view: "date", from: "", to: "", search: "", page: "1" });
-  const view = q.view === "week" ? "week" : "date";
+  /* Three views, three questions — see `PeriodSummary`. Day Wise stays the
+     default and stays the detailed one; Weekly and Monthly answer where the
+     time went and what the work areas were, and neither is the day table with
+     more days pushed into a row. */
+  const view: "date" | "week" | "month" =
+    q.view === "week" ? "week" : q.view === "month" ? "month" : "date";
   const from = q.from || null;
   const to = q.to || null;
   const search = q.search;
   const page = Math.max(1, Number(q.page) || 1);
 
   const setPage = (n: number) => setQ({ page: String(n) });
+
+  /**
+   * Which period is open, when there is more than one on screen.
+   *
+   * ── Why one at a time ───────────────────────────────────────────────────
+   * The problem being solved is vertical repetition: eight weeks rendered in
+   * full is eight activity tables, eight coverage blocks and eight breakdown
+   * links, and the page stops being scannable long before it ends. Letting
+   * several be open at once would let a reader rebuild exactly that.
+   *
+   * Keyed by the group's own key rather than an index, so paging or changing
+   * the dates does not leave a different period open in the same slot.
+   *
+   * Everything starts closed. Guessing which week somebody wants — the newest,
+   * the current one — is a guess that is wrong most of the time and moves the
+   * page under them when it is.
+   */
+  const [openPeriod, setOpenPeriod] = useState<string | null>(null);
   /** The day whose individual entries are open, when it was written in several. */
 
   const [open, setOpen] = useState(false);
@@ -485,6 +559,12 @@ export default function WorkLogHistoryPage() {
     if (view === "week") {
       const week = weekRange(value);
       setQ({ from: week.from, to: week.to, page: "1" });
+    } else if (view === "month") {
+      /* Picking any day in Monthly means that MONTH. Moving one end alone would
+         leave the filters describing a fortnight while the cards below describe
+         calendar months — the same mismatch the week snap exists to prevent. */
+      const month = monthRange(value);
+      setQ({ from: month.from, to: month.to, page: "1" });
     } else {
       setQ({ [end]: value, page: "1" });
     }
@@ -541,6 +621,31 @@ export default function WorkLogHistoryPage() {
     }, [instructorId, windowFrom, windowTo]),
     `worklog-notes:${instructorId ?? "-"}:${windowFrom}:${windowTo}`,
   );
+  /* ── The range's worklog coverage ────────────────────────────────────────
+   * Expected days against filed ones, for the dates on screen. Deterministic
+   * arithmetic over the record and the calendar: no model on any path, and it
+   * is right even when an insight is pending or failed.
+   *
+   * Guarded by the SPAN, because `assertBulkRange` refuses more than
+   * `MAX_RANGE_DAYS` at a time and Date Wise lets somebody pick a year. Over
+   * that, the metric drops its denominator rather than the page showing an
+   * error for a secondary figure — the table underneath is unaffected either
+   * way.
+   *
+   * Self-scoped: `/api/worklog/coverage` reads the roster from the SESSION, so
+   * an instructor's "roster" is themselves and there is no id to send. */
+  const coverage = useLoad(
+    useCallback(async () => {
+      if (!instructorId || spanDays(windowFrom, windowTo) > MAX_RANGE_DAYS) return null;
+      const res = await apiGet<{ coverage: Record<string, Coverage> }>(
+        `/api/worklog/coverage?from=${windowFrom}&to=${windowTo}`,
+        "Could not read coverage.",
+      ).catch(() => null);
+      return res?.coverage?.[instructorId] ?? null;
+    }, [instructorId, windowFrom, windowTo]),
+    `worklog-coverage:${instructorId ?? "-"}:${windowFrom}:${windowTo}`,
+  );
+
   /* One row per DAY in Date Wise, per WEEK in Weekly.
    *
    * The client's sheet has a line per day with the deliverables read across it,
@@ -574,6 +679,25 @@ export default function WorkLogHistoryPage() {
     const notes = dayNotes.data ?? {};
     const build = (key: string, label: string, sublabel: string | undefined, dates: string[]) =>
       buildDayRow({ key, label, sublabel, dates, days: rows, dayNotes: notes, today });
+
+    if (view === "month") {
+      /* One row per MONTH, newest first. A month row exists to name the period
+         and hand its range to the summary; the summary reads the canonical
+         monthly insight for that range, and nothing accumulated on this row is
+         used to build it. */
+      const months: DayRow[] = [];
+      const seen = new Set<string>();
+      for (let d = toAt; d >= fromAt; d = addDays(d, -1)) {
+        const month = d.slice(0, 7);
+        if (seen.has(month)) continue;
+        seen.add(month);
+        const { from, to } = monthRange(`${month}-01`);
+        const dates: string[] = [];
+        for (let day = from; day <= to; day = addDays(day, 1)) dates.push(day);
+        months.push(build(month, monthLabel(month), undefined, dates));
+      }
+      return months;
+    }
 
     if (view === "week") {
       /* One row per WEEK, newest first — the week in progress at the top and
@@ -789,6 +913,43 @@ export default function WorkLogHistoryPage() {
     }
   }
 
+  /* ── One day, or a range of them ─────────────────────────────────────────
+   * The same rule Week and Month already follow: exactly one period gets the
+   * detailed reading, several get the compact table. Derived from the FILTERS,
+   * not from how many rows came back — a single date with nothing filed is
+   * still one day, and it has to be able to say so. */
+  const singleDay = view === "date" && windowFrom === windowTo;
+
+  const [noteSaving, setNoteSaving] = useState(false);
+
+  /**
+   * The day's own note, saved.
+   *
+   * The endpoint is `PATCH .../worklog/notes` and has always existed — this
+   * screen has read it since the Remarks column learned to prefer it. What was
+   * missing was any way to WRITE one from here, so a note could be seen and
+   * not edited. Writing is restricted to the instructor themselves on the
+   * server; this is their own screen.
+   */
+  async function saveNote(next: string) {
+    if (!instructorId) return;
+    setNoteSaving(true);
+    try {
+      await apiSend(
+        `/api/instructors/${instructorId}/worklog/notes`,
+        "PATCH",
+        { workDate: windowFrom, note: next },
+        "Could not save that note.",
+      );
+      toast("success", next.trim() ? "Note saved." : "Note cleared.");
+      dayNotes.reload();
+    } catch (e) {
+      toast("danger", e instanceof Error ? e.message : "Could not save that note.");
+    } finally {
+      setNoteSaving(false);
+    }
+  }
+
   /* Counted in ROWS, which is what the table shows and what the client's sheet
    * means by a row: one per date, week or month. It used to count entries,
    * which meant "Showing 1 to 10 of 34 entries" under a table of four days. */
@@ -811,18 +972,12 @@ export default function WorkLogHistoryPage() {
 
   return (
     <div>
-      {/* ── The page's own heading, outside the card ────────────────────────
-          The card below carries its own, quieter heading beside the view
-          switch. Two headings is what the client's design shows and they are
-          not a duplicate: this one names the PAGE, that one names the table and
-          the control that changes it. */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-primary-text">
-            Work Log History
-          </h1>
-          <p className="mt-1 text-sm text-muted">View and manage submitted work logs</p>
-        </div>
+      {/* ── The day's action, above the card ────────────────────────────────
+          The page's TITLE is not here any more: the shell's top bar carries it,
+          as it does on every other screen, so a reader is not told twice what
+          they are looking at. What remains is the one control that is still
+          true tomorrow morning — whether today needs writing, or correcting. */}
+      <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
 
         {/* ── The day's state, right of the heading ─────────────────────
             One control, and no standing message.
@@ -835,24 +990,27 @@ export default function WorkLogHistoryPage() {
 
             What stays here is the thing that is still true tomorrow morning:
             whether today needs writing, or can be corrected. */}
+        {/* The product's own Button, not a hand-built one. These two were
+            `h-[42px]` and `rounded-[6px]` — a height and a radius that exist
+            nowhere else, so the one action on this screen was the one control
+            in the product that did not match the others. The success tint on
+            the edit state is a className over the secondary variant, which
+            keeps the height, radius, padding and type shared. */}
         {!todayInView ? null : hasSubmittedToday ? (
-          <button
+          <Button
             type="button"
+            variant="secondary"
             onClick={openEditToday}
-            className="inline-flex h-[42px] shrink-0 items-center gap-2 rounded-[6px] border border-success/40 bg-success-subtle px-5 text-sm font-semibold text-success-text transition-colors hover:bg-success/10"
+            className="shrink-0 border-success/40 bg-success-subtle font-semibold text-success-text hover:bg-success/10"
           >
             <Pencil />
             Edit Today&rsquo;s Log
-          </button>
+          </Button>
         ) : (
-          <button
-            type="button"
-            onClick={() => openNew()}
-            className="inline-flex h-[42px] shrink-0 items-center gap-2 rounded-[6px] bg-primary px-5 text-sm font-semibold text-white shadow-card transition-colors hover:bg-primary-hover"
-          >
+          <Button type="button" onClick={() => openNew()} className="shrink-0 font-semibold">
             <Plus />
             Today&rsquo;s Work Log
-          </button>
+          </Button>
         )}
       </div>
 
@@ -868,10 +1026,14 @@ export default function WorkLogHistoryPage() {
           nothing validates. */}
       <div className="mt-5 rounded-card border border-line bg-surface shadow-card">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3 sm:px-6">
-          <h2 className="text-base font-bold tracking-tight text-primary-text">Work Log History</h2>
+          {/* Named for what the control beside it changes, not for the page —
+              the bar above already says which page this is. */}
+          <h2 className="text-base font-bold tracking-tight text-primary-text">
+            {view === "date" ? "Daily activity" : view === "week" ? "Weekly summary" : "Monthly summary"}
+          </h2>
           <div className="flex flex-wrap items-center gap-3">
           <div className="inline-flex gap-1 rounded-control border border-line bg-surface p-1">
-            {(["date", "week"] as const).map((v) => (
+            {(["date", "week", "month"] as const).map((v) => (
               <button
                 key={v}
                 type="button"
@@ -890,7 +1052,11 @@ export default function WorkLogHistoryPage() {
                      address synchronously, so four calls here would each read
                      the same URL and the last would be the only one kept. */
                   const range =
-                    v === "week" ? defaultWeekRange(zone) : defaultDayRange(zone);
+                    v === "week"
+                      ? defaultWeekRange(zone)
+                      : v === "month"
+                        ? monthRange(todayIn(zone))
+                        : defaultDayRange(zone);
                   setQ({ view: v, from: range.from, to: range.to, page: "1" });
                 }}
                 aria-pressed={view === v}
@@ -900,7 +1066,7 @@ export default function WorkLogHistoryPage() {
                     : "text-muted hover:bg-primary-subtle hover:text-primary-text"
                 }`}
               >
-                {v === "date" ? "Date Wise" : "Weekly"}
+                {v === "date" ? "Day" : v === "week" ? "Week" : "Month"}
               </button>
             ))}
           </div>
@@ -991,7 +1157,11 @@ export default function WorkLogHistoryPage() {
             // always Day Wise's — resetting inside Week Wise used to hand back
             // a range that was not a week.
             const range =
-              view === "week" ? defaultWeekRange(zone) : defaultDayRange(zone);
+              view === "week"
+                ? defaultWeekRange(zone)
+                : view === "month"
+                  ? monthRange(todayIn(zone))
+                  : defaultDayRange(zone);
             setQ({ from: range.from, to: range.to, search: "", page: "1" });
           }}
           className="inline-flex h-11 shrink-0 items-center gap-2 rounded-control border border-primary/40 px-4 text-sm font-semibold text-primary-text transition-colors hover:bg-primary-subtle"
@@ -1001,17 +1171,202 @@ export default function WorkLogHistoryPage() {
         </button>
       </div>
 
+      {/* ── The day's two figures ────────────────────────────────────────
+        * Above the table, as the reference places them, and drawn by the same
+        * component the week and month cards use — so an instructor reading
+        * their days and their week is reading one metric card, not two.
+        *
+        * Date Wise only. A week or a month already states its own pair inside
+        * the period it belongs to, and a second pair above the table would be
+        * a figure for the whole range sitting over rows that each carry their
+        * own.
+        *
+        * The hours are exactly the number the table's own total row prints —
+        * the same `groups`, summed the same way, so the card and the footer
+        * cannot disagree. Nothing new is computed here. */}
+      {view === "date" && !singleDay && rows.length > 0 ? (
+        <div className="mt-5">
+          <PeriodMetrics
+            recordedMinutes={groups.reduce((n, g) => n + g.totalMinutes, 0)}
+            coverage={coverage.data ?? null}
+            daysLogged={groups.filter((g) => g.days.length > 0).length}
+          />
+        </div>
+      ) : null}
+
       {/* ── The log ───────────────────────────────────────────────────── */}
       <div className="mt-5">
         {logs.error ? (
           <ErrorState message={logs.error} onRetry={logs.reload} />
         ) : logs.loading ? (
           <TableSkeleton rows={PAGE_SIZE} cols={columns.length} />
+        ) : singleDay ? (
+          /* ── One date: the detailed reading ──────────────────────────
+           * Ahead of the empty check, deliberately. A single date with nothing
+           * filed is not "no results" — it is a day somebody has not written
+           * up yet, and the layout has to be able to say that and offer the
+           * button that fixes it. */
+          <InstructorDayDetail
+            instructorId={instructorId}
+            date={windowFrom}
+            day={buildDayRow({
+              key: windowFrom,
+              label: windowFrom,
+              dates: [windowFrom],
+              days: rows,
+              dayNotes: dayNotes.data ?? {},
+              today,
+            })}
+            coverage={coverage.data ?? null}
+            note={dayNotes.data?.[windowFrom] ?? ""}
+            noteSaving={noteSaving}
+            onSaveNote={saveNote}
+            onEdit={() => openEditDay(windowFrom)}
+            onAdd={() => openNew(windowFrom)}
+            onDelete={() => removeDay(longDate(windowFrom), windowFrom)}
+            canWrite={windowFrom <= today}
+          />
         ) : rows.length === 0 ? (
           <EmptyState
             title="Nothing recorded in this period"
             description="Change the dates, or write up today with the button above."
           />
+        ) : view !== "date" ? (
+          /* ── A period is not a stack of days ──────────────────────────
+           * Weekly and Monthly read the canonical period insight — activity,
+           * what it covered, how long — instead of the day table with seven or
+           * thirty days pushed into one row. The raw record has not gone
+           * anywhere: the breakdown under each card reaches it, and Date Wise
+           * is one click away. */
+          (() => {
+            /* The drill-down under an opened period. A month reaches its WEEKS,
+               a week its DAYS — unchanged, and still mounted only once the
+               period is opened and its breakdown asked for. */
+            const breakdownFor = (group: (typeof visibleGroups)[number]) =>
+              view === "month" ? (
+                /* `weeksOfMonth` clips each week to the month, so week one is
+                   not four days of the month before. */
+                <div className="flex flex-col gap-4 border-l-2 border-line pl-4">
+                  {weeksOfMonth(group.key)
+                    .filter((w) => w.dates.length > 0)
+                    .map((w) => (
+                      <div key={w.index} className="flex flex-col gap-2">
+                        <h4 className="text-xs font-semibold text-muted">
+                          {weekLabel(w.dates[0]!)}
+                        </h4>
+                        <PeriodSummary
+                          instructorId={instructorId}
+                          level="WEEK"
+                          from={w.dates[0]!}
+                          to={w.dates[w.dates.length - 1]!}
+                        />
+                      </div>
+                    ))}
+                </div>
+              ) : (
+                /* Through the same canonical daily insight the Date Wise cell
+                   renders. Nothing is generated twice: the cell reads what the
+                   day already stored. */
+                <div className="flex flex-col gap-3 border-l-2 border-line pl-4">
+                  {group.days.map((d) => (
+                    <div key={d.id} className="flex flex-col gap-1">
+                      <h4 className="text-xs font-semibold text-muted">{longDate(d.logDate)}</h4>
+                      <DayInsightCell
+                        instructorId={instructorId}
+                        scope="DAY"
+                        from={d.logDate}
+                        to={d.logDate}
+                        initial={insightFor([d.logDate])}
+                      />
+                    </div>
+                  ))}
+                </div>
+              );
+
+            /* ── One period shows itself ─────────────────────────────────
+             * A range that resolves to a single week or month is the case the
+             * full card was built for. Making somebody click "View Details" to
+             * see the only thing on the page would be a worse screen, not a
+             * denser one — so the table starts where the repetition does, at
+             * the second period. */
+            if (visibleGroups.length === 1) {
+              const group = visibleGroups[0]!;
+              return (
+                <section className="flex flex-col gap-3">
+                  <h3 className="text-sm font-bold tracking-tight text-primary-text">
+                    {group.label}
+                  </h3>
+                  <PeriodSummary
+                    instructorId={instructorId}
+                    level={view === "month" ? "MONTH" : "WEEK"}
+                    from={group.dates[0]!}
+                    to={group.dates[group.dates.length - 1]!}
+                    breakdown={breakdownFor(group)}
+                  />
+                </section>
+              );
+            }
+
+            /* ── Several periods are a table ─────────────────────────────
+             * The same table Date Wise uses for days, one row per period: the
+             * same outer box, the same header treatment, the same cell borders
+             * and padding, the same action-link style. These are two views of
+             * one product looking at different units of time, and they had
+             * stopped looking like it — Date Wise a structured table, Weekly a
+             * column of stacked cards.
+             *
+             * Detail opens INSIDE the table, in a row under the period it
+             * belongs to, so the answer appears where the question was asked. */
+            const columns =
+              view === "month"
+                ? ["Month", "Working Hours", "Worklog Coverage", "Main Work Areas", "Missing Days", "Action"]
+                : ["Week", "Working Hours", "Worklog Coverage", "Main Activities", "Missing Days", "Action"];
+
+            return (
+              <div className="max-h-[60vh] overflow-auto rounded-card border border-line">
+                <table className="w-full min-w-[64rem] border-separate border-spacing-0 text-[13px]">
+                  <caption className="sr-only-text">
+                    {view === "month" ? "Your months" : "Your weeks"}, newest first, with the work
+                    each one covered.
+                  </caption>
+                  <thead>
+                    <tr>
+                      {columns.map((c) => (
+                        <th
+                          key={c}
+                          scope="col"
+                          /* The background belongs on the CELL, not the row —
+                             see Date Wise: a sticky cell paints on its own. */
+                          className="border-r border-line last:border-r-0 sticky top-0 z-10 border-b border-line bg-primary-subtle px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-primary-text"
+                        >
+                          {c}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleGroups.map((group) => (
+                      <PeriodRow
+                        key={group.key}
+                        instructorId={instructorId}
+                        level={view === "month" ? "MONTH" : "WEEK"}
+                        from={group.dates[0]!}
+                        to={group.dates[group.dates.length - 1]!}
+                        label={group.label}
+                        sublabel={group.sublabel}
+                        columns={columns.length}
+                        breakdown={breakdownFor(group)}
+                        expanded={openPeriod === group.key}
+                        onToggle={() =>
+                          setOpenPeriod((was) => (was === group.key ? null : group.key))
+                        }
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()
         ) : (
           <div
             /* ── The table scrolls, the page does not ─────────────────────
@@ -1045,7 +1400,7 @@ export default function WorkLogHistoryPage() {
                       /* The background belongs on the CELL, not the row: once a
                          sticky cell detaches it paints on its own, and a
                          transparent one would show the rows sliding underneath. */
-                      className="border-r border-line last:border-r-0 sticky top-0 z-10 border-b border-line bg-primary-subtle px-4 py-3.5 text-left text-sm font-semibold text-primary-text"
+                      className="border-r border-line last:border-r-0 sticky top-0 z-10 border-b border-line bg-primary-subtle px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-primary-text"
                     >
                       {c}
                     </th>
@@ -1359,14 +1714,16 @@ export default function WorkLogHistoryPage() {
       </div>
 
       {/* ── Count and pager ───────────────────────────────────────────── */}
-      {truncated ? (
+      {/* Neither belongs to a single date: one day is never truncated by the
+          entry limit, and a pager over one row is furniture. */}
+      {truncated && !singleDay ? (
         <p className="mt-4 rounded-control border border-warning/30 bg-warning-subtle px-3.5 py-2.5 text-sm text-warning-text">
           This range holds more entries than can be shown at once. Narrow the dates to see all of
           it — some days are missing from the table below.
         </p>
       ) : null}
 
-      {rows.length > 0 ? (
+      {rows.length > 0 && !singleDay ? (
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted">
             Showing {firstShown} to {lastShown} of {total} entries
@@ -1462,7 +1819,14 @@ export default function WorkLogHistoryPage() {
           />
 
           <label className="block">
-            <span className="mb-1.5 block text-sm font-semibold text-content">Remarks</span>
+            <span className="mb-1.5 block text-sm font-semibold text-content">Day Remarks</span>
+            {/* Named for the DAY now that an activity can carry its own note.
+                Two unlabelled remark boxes would be a puzzle, and the
+                difference matters beyond wording: what is written here is about
+                the day and is never attached to any single activity. */}
+            <span className="mb-1.5 block text-xs text-muted">
+              About the day as a whole. For a note about one activity, use Add note above.
+            </span>
             <textarea
               rows={3}
               value={draft.remarks}

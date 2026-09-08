@@ -26,6 +26,7 @@ import { compactDuration, suppliedOr } from "@/domain/worklog-report";
 import { formatHours, formatMinutes } from "@/app/_lib/format";
 import { buildDayRow, type DayEntry } from "@/domain/worklog-day-rows";
 import { DayInsightCell, type ServedDay, type ServedPeriod } from "@/app/_components/DayInsightCell";
+import { RosterPeriodSummary, type Coverage } from "@/app/_components/PeriodSummary";
 
 export type ManagerPeriod = {
   /** Every date this column covers. */
@@ -64,12 +65,35 @@ export type ManagerPerson = {
 };
 
 /** The four things reported about a person in a period. */
-const FIELDS = [
+const DAY_FIELDS = [
   { key: "deliverable", label: "Deliverable", align: "text-left" },
   { key: "quantity", label: "Deliverable Quantity", align: "text-right" },
   { key: "hours", label: "Working Hours", align: "text-right" },
   { key: "remarks", label: "Remarks", align: "text-left" },
 ] as const;
+
+/** A week or a month keeps the hours and drops the raw record. */
+const PERIOD_FIELDS = [{ key: "hours", label: "Working Hours", align: "text-right" }] as const;
+
+/**
+ * Which columns a period column splits into.
+ *
+ * ── Why a week does not show what a day shows ─────────────────────────────
+ * A DAY column answers "what exactly happened", and the raw deliverable, the
+ * quantity as typed and the remark are the record it answers with.
+ *
+ * A WEEK column covering seven of those, or a MONTH column covering a week of
+ * them each across five columns, answers the same question five and thirty-five
+ * times over — and a manager scanning a roster is not asking it. They are
+ * asking where somebody's time went, which is the summary column's question,
+ * and forty lines of raw text beside it is what made that column hard to find.
+ *
+ * So the raw fields belong to the day. They have not been deleted from the
+ * product: the same manager reaches them by switching the view to Day, and the
+ * summary column links through to the person's own sheet.
+ */
+const fieldsFor = (scope: "DAY" | "WEEK" | "MONTH") =>
+  scope === "DAY" ? DAY_FIELDS : PERIOD_FIELDS;
 
 /* Fixed pixel widths, because `position: sticky` offsets have to be
  * arithmetic: the second column starts where the first ends. */
@@ -139,6 +163,7 @@ export function ManagerSheet({
   today,
   insightScope,
   insights,
+  coverage = {},
 }: {
   people: ManagerPerson[];
   /** Oldest first, so the columns read left to right like a calendar. */
@@ -155,6 +180,19 @@ export function ManagerSheet({
    * hundreds of requests because somebody opened a page.
    */
   insights: Record<string, ServedDay | ServedPeriod | undefined>;
+  /**
+   * Worklog coverage for each person, also read in one request by the screen.
+   *
+   * Separate from `insights` because it is a different kind of fact: coverage
+   * comes from the record and the calendar and is true whatever the AI did, so
+   * a row whose insight is pending still reports its filed days correctly.
+   * Empty for a DAY scope, where a denominator would say nothing the row does
+   * not already say.
+   */
+  /* `null` is a real value here and not an absence: the roster response carries
+     a key for every row it returned, and a null one means the reader had nothing
+     to say about that person — which `coverageState` reads as UNKNOWN. */
+  coverage?: Record<string, Coverage | null | undefined>;
   /**
    * YYYY-MM-DD in the university's zone.
    *
@@ -175,6 +213,11 @@ export function ManagerSheet({
    * Measured rather than corrected to 54px, because the number is not a
    * constant: it moves with the type scale, and with any period label long
    * enough to wrap. */
+  /* The insight scope decides how much raw record a period column carries —
+     see `fieldsFor`. It already travels with this component; nothing new is
+     fetched or computed to know it. */
+  const fields = fieldsFor(insightScope);
+
   const periodRow = useRef<HTMLTableRowElement>(null);
   const [periodRowHeight, setPeriodRowHeight] = useState(0);
 
@@ -257,7 +300,7 @@ export function ManagerSheet({
               <th
                 key={p.label}
                 scope="colgroup"
-                colSpan={FIELDS.length}
+                colSpan={fields.length}
                 className={`${HEAD} sticky top-0 ${STICKY_ROW} border-b border-l-2 border-line px-3 py-2.5 text-left ${
                   // A stronger step of the same blue, so "current" reads as
                   // more saturated rather than as a second, competing colour.
@@ -301,7 +344,7 @@ export function ManagerSheet({
           </tr>
           <tr>
             {periods.flatMap((p) =>
-              FIELDS.map((f, i) => (
+              fields.map((f, i) => (
                 <th
                   key={`${p.label}:${f.key}`}
                   scope="col"
@@ -349,7 +392,13 @@ export function ManagerSheet({
                 </td>
 
                 {periods.map((period) => (
-                  <PeriodCells key={period.label} period={period} person={person} today={today} />
+                  <PeriodCells
+                    key={period.label}
+                    period={period}
+                    person={person}
+                    today={today}
+                    scope={insightScope}
+                  />
                 ))}
 
                 <td className="border-b border-l-2 border-line px-3 py-2 align-top">
@@ -358,15 +407,30 @@ export function ManagerSheet({
                         a request of its own, and `canGenerate` stays false so a
                         sheet full of rows can never start paying for
                         generations. */}
-                    <DayInsightCell
-                      instructorId={person.instructorId}
-                      scope={insightScope}
-                      from={periods[0]?.dates[0] ?? ""}
-                      to={periods.at(-1)?.dates.at(-1) ?? ""}
-                      initial={null}
-                      canGenerate={false}
-                      served={insights[person.instructorId] ?? null}
-                    />
+                    {insightScope === "DAY" ? (
+                      <DayInsightCell
+                        instructorId={person.instructorId}
+                        scope={insightScope}
+                        from={periods[0]?.dates[0] ?? ""}
+                        to={periods.at(-1)?.dates.at(-1) ?? ""}
+                        initial={null}
+                        canGenerate={false}
+                        served={insights[person.instructorId] ?? null}
+                      />
+                    ) : (
+                      /* A week or a month, capped so the roster stays
+                         scannable — see `RosterPeriodSummary`. Same canonical
+                         insight the instructor reads about themselves; the only
+                         difference is how much of it a roster row shows at
+                         rest. */
+                      <RosterPeriodSummary
+                        level={insightScope}
+                        served={
+                          (insights[person.instructorId] as ServedPeriod | undefined) ?? null
+                        }
+                        coverage={coverage[person.instructorId] ?? null}
+                      />
+                    )}
                 </td>
               </tr>
             );
@@ -382,10 +446,12 @@ function PeriodCells({
   period,
   person,
   today,
+  scope,
 }: {
   period: ManagerPeriod;
   person: ManagerPerson;
   today: string;
+  scope: "DAY" | "WEEK" | "MONTH";
 }) {
   /* The same builder the instructor's own sheet uses. This file's header
      promises that a manager questioning a figure and the person who recorded it
@@ -402,12 +468,20 @@ function PeriodCells({
 
   const bg = period.isCurrent ? "bg-primary-subtle/25" : "";
   const cell = `border-b border-line px-3 py-2 align-top leading-snug ${bg}`;
-  const widths = [
-    "min-w-[14rem] max-w-[18rem] border-l-2 border-line text-content",
-    "min-w-[10rem] max-w-[13rem] border-l border-line-subtle text-right text-content",
-    "tabular min-w-[8rem] border-l border-line-subtle text-right font-semibold text-content",
-    "min-w-[12rem] max-w-[16rem] border-l border-line-subtle",
-  ];
+  const hoursWidth =
+    "tabular min-w-[8rem] border-l border-line-subtle text-right font-semibold text-content";
+  /* A period column is one Working Hours cell; a day column is the four the
+     record has. The hours cell takes the left rule when it is the only one, so
+     the column still reads as a column. */
+  const widths =
+    scope === "DAY"
+      ? [
+          "min-w-[14rem] max-w-[18rem] border-l-2 border-line text-content",
+          "min-w-[10rem] max-w-[13rem] border-l border-line-subtle text-right text-content",
+          hoursWidth,
+          "min-w-[12rem] max-w-[16rem] border-l border-line-subtle",
+        ]
+      : ["tabular min-w-[9rem] border-l-2 border-line text-right font-semibold text-content"];
 
   /* ── The three empty states, kept apart ────────────────────────────────
    * A grid of instructors against periods is exactly where these collapse if
@@ -436,6 +510,20 @@ function PeriodCells({
   }
 
   const note = period.dates.length === 1 ? (person.notes[period.dates[0]!] ?? "") : "";
+
+  /* ── A week or a month: the total, and nothing raw ─────────────────────
+   * The deliverables, the counts and the remarks are the DAY's answer, and
+   * repeating them seven or thirty-five times across a roster is what buried
+   * the summary beside them. The figure stays because a manager reading a
+   * roster is asking who is light and who is buried, and that is the number
+   * that answers it. */
+  if (scope !== "DAY") {
+    return (
+      <td className={`${cell} ${widths[0]}`}>
+        {formatMinutes(row.totalMinutes)}
+      </td>
+    );
+  }
 
   return (
     <>

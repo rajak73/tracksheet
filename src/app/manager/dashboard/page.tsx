@@ -64,6 +64,14 @@ import { apiGet, useLoad } from "@/app/_lib/api";
 import { useQueryState } from "@/app/_lib/query-state";
 import { useUniversityToday } from "@/app/_lib/zone";
 import { formatDayAs, formatHours } from "@/app/_lib/format";
+import {
+  IconAlert,
+  IconCheck,
+  IconClock,
+  IconUsers,
+} from "@/app/_components/icons";
+import type { Coverage, CoverageState } from "@/domain/worklog-coverage";
+import { coverageLabel } from "@/app/_components/PeriodSummary";
 
 /* ── Shapes ───────────────────────────────────────────────────────────────── */
 
@@ -98,6 +106,12 @@ type Worklog = {
     totalActivities: number;
   };
   instructors: Row[];
+  /* Already in the response this page fetches — `all=1` returns coverage for
+     every row it returns, and the tally over the whole matching roster. No
+     second request, and no arithmetic of this page's own: these are the same
+     figures the roster sheet and the instructor's own screen print. */
+  coverage: Record<string, Coverage | null>;
+  coverageTally: Record<CoverageState, number>;
 };
 
 /* ── Dates ────────────────────────────────────────────────────────────────── */
@@ -201,10 +215,23 @@ export default function ManagerDashboardPage() {
   const thisMonth = useMemo(() => monthBounds(today), [today]);
   const lastMonth = useMemo(() => monthBounds(previousMonthOf(today)), [today]);
 
+  /* ── `all=1&rows=cells`, and what each half of that is for ──────────────
+   *
+   * `all=1` because this page is not a list: every figure on it is counted
+   * across the whole roster — how many submitted today, how many are owing, how
+   * many submissions on each day of the month. A page of fifty would answer
+   * every one of those questions wrongly, and quietly.
+   *
+   * `rows=cells` because none of that arithmetic reads a single sentence
+   * anybody wrote. Without it this request carried every person's every filed
+   * day, with its deliverable and its remark, for two months, so that the page
+   * could count how many days had one. The day cells and the totals are what it
+   * uses, and they are all it now asks for.
+   */
   const loadThis = useCallback(
     () =>
       apiGet<Worklog>(
-        `/api/manager/worklog?from=${thisMonth.from}&to=${thisMonth.to}`,
+        `/api/manager/worklog?from=${thisMonth.from}&to=${thisMonth.to}&all=1&rows=cells`,
         "Could not load your team.",
       ),
     [thisMonth.from, thisMonth.to],
@@ -218,7 +245,7 @@ export default function ManagerDashboardPage() {
   const loadPrev = useCallback(
     () =>
       apiGet<Worklog>(
-        `/api/manager/worklog?from=${lastMonth.from}&to=${lastMonth.to}`,
+        `/api/manager/worklog?from=${lastMonth.from}&to=${lastMonth.to}&all=1&rows=cells`,
         "Could not load last month.",
       ),
     [lastMonth.from, lastMonth.to],
@@ -230,14 +257,6 @@ export default function ManagerDashboardPage() {
   const rows = useMemo(() => current.data?.instructors ?? [], [current.data]);
 
   /** Today, per person. */
-  const todayStats = useMemo(() => {
-    const submitted = rows.filter((r) => recorded(cellOn(r, today))).length;
-    const pending = rows.filter((r) => owing(cellOn(r, today))).length;
-    // Working today at all? If nobody is, the percentages below are meaningless
-    // rather than zero, and are suppressed.
-    const working = rows.filter((r) => cellOn(r, today)?.status !== "off").length;
-    return { submitted, pending, working };
-  }, [rows, today]);
 
   /**
    * Submissions per day, this month against last.
@@ -275,14 +294,42 @@ export default function ManagerDashboardPage() {
   }, [current.data, previous.data]);
 
   /** Who has not recorded today, soonest-silent first. */
-  const pending = useMemo(
-    () =>
-      rows
-        .filter((r) => owing(cellOn(r, today)))
-        .map((r) => ({ row: r, since: lastRecorded(r) }))
-        .sort((a, b) => (a.since ?? "").localeCompare(b.since ?? "") || a.row.name.localeCompare(b.row.name)),
-    [rows, today],
-  );
+  /**
+   * Who genuinely has an expected day with nothing filed.
+   *
+   * ── Why coverage and not "did they record today" ────────────────────────
+   * This list used to be everyone owing TODAY. That answered a narrower
+   * question than the card's name: somebody who missed Tuesday and filed
+   * Wednesday was not on it, and somebody whose university does not work today
+   * could be. Coverage already knows which dates were EXPECTED of each person —
+   * minus their holidays, their approved leave, dates before they started and
+   * dates the calendar has not reached — so the missing ones are read from it
+   * rather than inferred here.
+   *
+   * Sorted by how much is outstanding, so the person with four missing days is
+   * above the person with one.
+   */
+  const needsAttention = useMemo(() => {
+    const byId = current.data?.coverage ?? {};
+    return rows
+      .map((row) => ({ row, cover: byId[row.instructorId] ?? null }))
+      .filter((x) => (x.cover?.missingDates.length ?? 0) > 0)
+      .sort(
+        (a, b) =>
+          (b.cover?.missingDates.length ?? 0) - (a.cover?.missingDates.length ?? 0) ||
+          a.row.name.localeCompare(b.row.name),
+      );
+  }, [rows, current.data]);
+
+  /* The coverage tally as the server counted it, over the whole authorised
+     roster — not recounted here. An empty tally before the first response so
+     the tiles render zeros rather than blanks. */
+  const tally: Record<CoverageState, number> = current.data?.coverageTally ?? {
+    COMPLETE: 0,
+    MISSING: 0,
+    UNKNOWN: 0,
+    NONE_EXPECTED: 0,
+  };
 
   /** The roster table: searched, then sorted. */
   const visible = useMemo(() => {
@@ -308,7 +355,7 @@ export default function ManagerDashboardPage() {
   if (current.error && !current.data) {
     return (
       <div>
-        <PageHeader title="Team Dashboard" />
+        <PageHeader title="Manager Dashboard" />
         <ErrorState message={current.error} onRetry={current.reload} />
       </div>
     );
@@ -319,7 +366,7 @@ export default function ManagerDashboardPage() {
   return (
     <div>
       <PageHeader
-        title="Team Dashboard"
+        title="Manager Dashboard"
         description={`${formatDayAs(today, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${monthName} to date`}
       />
 
@@ -335,38 +382,52 @@ export default function ManagerDashboardPage() {
       {current.loading && !current.data ? (
         <StatGridSkeleton />
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile
-            label="Total team members"
+            icon={<IconUsers size={20} />}
+            chip="primary"
+            label="Team members"
             value={current.data?.rosterTotal ?? 0}
+            hint="Active instructors"
           />
           <StatTile
-            label="Today's submissions"
-            value={todayStats.submitted}
-            hint={
-              todayStats.working > 0
-                ? `${Math.round((todayStats.submitted / todayStats.working) * 100)}% of those working today`
-                : "Nobody is scheduled today"
-            }
+            icon={<IconCheck size={20} />}
+            chip="success"
+            label="Complete coverage"
+            value={tally.COMPLETE}
+            tone="success"
+            hint="Filed every expected day"
           />
           <StatTile
-            label="Pending submissions"
-            value={todayStats.pending}
-            tone={todayStats.pending > 0 ? "warning" : "neutral"}
-            hint={
-              todayStats.working > 0
-                ? `${Math.round((todayStats.pending / todayStats.working) * 100)}% still to record`
-                : "Not a working day"
-            }
+            icon={<IconAlert size={20} />}
+            chip={tally.MISSING > 0 ? "warning" : "neutral"}
+            label="Missing worklogs"
+            value={tally.MISSING}
+            tone={tally.MISSING > 0 ? "warning" : "neutral"}
+            hint="At least one expected day not filed"
           />
           <StatTile
-            label={`Total work hours (${formatDayAs(thisMonth.from, { month: "short" })})`}
+            icon={<IconClock size={20} />}
+            chip="primary"
+            label="Total team hours"
             value={formatHours(current.data?.summary.totalHours ?? 0)}
+            hint={monthName}
             delta={hoursDelta ? `${hoursDelta.up ? "+" : ""}${hoursDelta.pct}% vs last month` : undefined}
             deltaTone={hoursDelta ? (hoursDelta.up ? "success" : "warning") : undefined}
           />
         </div>
       )}
+
+      {/* Schedule-not-configured is a real state and a different one: nobody has
+          said which days that university works, so nothing was expected and
+          nothing can be missing. Stated only when it applies, so a correctly
+          configured team never reads a line about configuration. */}
+      {tally.UNKNOWN > 0 ? (
+        <p className="mt-3 text-xs text-muted">
+          <span className="tabular font-semibold text-content">{tally.UNKNOWN}</span> of the roster
+          have no configured working week, so no coverage is expected of them yet.
+        </p>
+      ) : null}
 
       {/* ── Today beside the month ─────────────────────────────────────────
           The chart is how the month has gone; the list is who is outstanding
@@ -419,8 +480,8 @@ export default function ManagerDashboardPage() {
         <div style={rowHeight ? { height: rowHeight } : undefined}>
         <Card className="flex h-full flex-col">
           <CardHeader
-            title="Pending today"
-            description="Working today, nothing recorded yet."
+            title="Needs attention"
+            description="Expected days with nothing filed."
           />
           {/* ── Bounded to the chart, not to the roster ──────────────────
               A card that grows with its contents does not sit beside one that
@@ -449,70 +510,63 @@ export default function ManagerDashboardPage() {
           <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 pb-5">
             {current.loading && !current.data ? (
               <TableSkeleton rows={4} cols={1} />
-            ) : pending.length === 0 ? (
+            ) : needsAttention.length === 0 ? (
               <EmptyState
-                title="Everybody is up to date"
-                description="Nobody working today is outstanding."
+                title="Nobody is missing a worklog"
+                description="Every expected day on this roster has been filed."
               />
             ) : (
-              /* ── A table, like every other list of people in the product ──
-                 It was an avatar list, which is a different shape for the same
-                 thing the roster below already shows as rows — and a shape you
-                 cannot scan down a column of. As a table it inherits what every
-                 table here has: a header that stays while the body scrolls, the
-                 employee name frozen against sideways scroll, and the same
-                 alignment and rules as the roster underneath.
-
-                 `TableWrap` is deliberately absent: this card is already a flex
-                 column whose body scrolls and fills the row, and nesting a
-                 second scroller inside it would give this one panel two.
-
-                 No frozen first column either: three narrow columns that never
-                 scroll sideways, so pinning one buys no orientation and costs a
-                 paint layer. */
+              /* A table, like every other list of people in the product, so it
+                 inherits the same header, rules and alignment as the roster
+                 underneath rather than being a second shape for one thing. */
               <Table
                 dense
                 stickyFirstColumn={false}
-                caption="Instructors working today with nothing recorded yet."
+                caption="Instructors with expected days that have no worklog."
               >
                 <THead
                   columns={[
-                    { label: "Employee name" },
-                    { label: "Employee ID" },
-                    { label: "Last recorded" },
+                    { label: "Instructor" },
+                    { label: "Worklog Coverage" },
+                    { label: "Missing" },
+                    { label: "" },
                   ]}
                 />
                 <TBody>
-                  {pending.map(({ row, since }) => (
+                  {needsAttention.map(({ row, cover }) => (
                     <TR key={row.instructorId}>
                       <TD strong>
                         <span className="flex items-center gap-2">
-                          {/* Smaller than the roster's below: this table is
-                              dense, and a 28px avatar would set the row height
-                              on its own, undoing the tighter padding. */}
                           <Avatar name={row.name} avatarUrl={row.avatarUrl} size={20} />
-                          <Link
-                            href={`/manager/instructors/${row.instructorId}/report`}
-                            className="truncate hover:underline"
-                          >
-                            {row.name}
-                          </Link>
+                          <span className="min-w-0 truncate">{row.name}</span>
                         </span>
                       </TD>
                       <TD>
-                        <span className="tabular">{row.employeeCode ?? "\u2014"}</span>
+                        <span className="tabular text-content">
+                          {coverageLabel(cover, cover?.loggedDays ?? 0)}
+                        </span>
                       </TD>
                       <TD>
-                        {/* When they last wrote, which is what turns "pending"
-                            into "pending since when" — one day late and eleven
-                            days late are not the same problem. */}
-                        {since ? (
-                          <span className="tabular">
-                            {formatDayAs(since, { day: "numeric", month: "short" })}
-                          </span>
-                        ) : (
-                          <span className="text-subtle">Nothing in {monthName}</span>
-                        )}
+                        {/* The dates themselves, capped — a month can be missing
+                            fifteen and a dense row is not the place to list them.
+                            The count above says how many there are. */}
+                        <span className="tabular text-warning-text">
+                          {cover!.missingDates
+                            .slice(0, 2)
+                            .map((d) => formatDayAs(d, { day: "numeric", month: "short" }))
+                            .join(", ")}
+                          {cover!.missingDates.length > 2
+                            ? ` +${cover!.missingDates.length - 2}`
+                            : ""}
+                        </span>
+                      </TD>
+                      <TD>
+                        <Link
+                          href={`/manager/worklog?instructorId=${row.instructorId}`}
+                          className="text-xs font-medium text-primary-text underline underline-offset-2 hover:no-underline"
+                        >
+                          View worklog
+                        </Link>
                       </TD>
                     </TR>
                   ))}
@@ -545,7 +599,7 @@ export default function ManagerDashboardPage() {
           <TableSkeleton rows={6} cols={5} />
         ) : visible.length === 0 ? (
           <EmptyState
-            title={search.trim() ? "Nobody matches that search" : "Nobody on your roster yet"}
+            title={search.trim() ? "No matching instructors" : "Nobody on your roster yet"}
             description={
               search.trim()
                 ? "Clear the search to see the whole roster."
