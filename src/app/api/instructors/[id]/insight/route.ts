@@ -99,6 +99,7 @@ export const GET = withAuth<{ id: string }>(async ({ scope: tenant, params, req 
       return {
         items: built.rollup.items,
         total_minutes: built.rollup.total_minutes,
+        unallocated_minutes: built.rollup.unallocated_minutes,
         days_logged: built.rollup.days_logged,
       };
     },

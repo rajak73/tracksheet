@@ -1824,6 +1824,11 @@ model DayExtraction {
   updatedAt   DateTime @updatedAt
 
   @@unique([instructorId, logDate])
+  /// The reconciler ranges over dates rather than looking up one person's day,
+  /// and the unique index above cannot serve that: its range column is second,
+  /// with no equality on the first to seek with. See the migration for why this
+  /// is `logDate` alone rather than `(status, logDate)`.
+  @@index([logDate])
 }
 
 enum DayExtractionStatus {

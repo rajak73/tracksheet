@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { prisma } from "@/server/db";
+import { parseActivities } from "@/domain/worklog-activities";
 import { toDateOnly } from "@/server/time/workday";
 
 /**
@@ -392,11 +393,38 @@ export async function buildCanonicalContext(scope: {
 }
 
 /**
+ * The notes written against individual activities, in row order.
+ *
+ * Null when no row has one — which is nearly every day, and is what keeps this
+ * from disturbing anything. A day with no notes hashes byte for byte as it did
+ * before notes existed, so adding the feature invalidated no stored reading.
+ *
+ * Positional rather than a set, so moving a note from one activity to another
+ * is a change: the note means something different against a different row.
+ */
+function activityNotes(value: unknown): string[] | null {
+  const rows = parseActivities(value);
+  if (!rows) return null;
+  const notes = rows.map((row) => row.remark ?? "");
+  return notes.some((note) => note !== "") ? notes : null;
+}
+
+/**
  * The canonical JSON. This is what is hashed and what the model is shown.
  *
  * `activities` is stripped for the reason given where it is set: it is carried
- * so the extractor can read the rows, and everything in it already reaches the
- * hash through `deliverable`, `deliverable_quantity` and `working_minutes`.
+ * so the extractor can read the rows, and the description, the count and the
+ * duration each already reach the hash through `deliverable`,
+ * `deliverable_quantity` and `working_minutes`.
+ *
+ * ── Except the notes ──────────────────────────────────────────────────────
+ * That reasoning covered everything a row held until a row could hold a note,
+ * and a note reaches none of those three: editing one changes no description,
+ * no count and no total. So a note-only edit hashed identically and the day was
+ * never re-read — the note was stored, and the reading went on describing the
+ * day as though it had never been written. The notes are therefore carried into
+ * the hash on their own, which is the one fact the derived fields do not
+ * already say.
  */
 export const canonicalJson = (context: CanonicalContext): string =>
   stableStringify({
@@ -404,7 +432,8 @@ export const canonicalJson = (context: CanonicalContext): string =>
     days: context.days.map((day) => {
       const hashed = { ...day };
       delete hashed.activities;
-      return hashed;
+      const notes = activityNotes(day.activities);
+      return notes ? { ...hashed, activity_notes: notes } : hashed;
     }),
   });
 

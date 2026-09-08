@@ -23,7 +23,7 @@ import {
 } from "./context";
 import { aggregatePeriod } from "./aggregates";
 import { summariseDay, toSummaryDay, canonicalDay, type DayRow } from "./serve-day";
-import { readItems } from "./canonical";
+import { readItems, unallocatedFrom } from "./canonical";
 import { toDateOnly } from "@/server/time/workday";
 import type { InsightItem, ProviderCall, SummaryDayInput } from "./worklog-summary";
 
@@ -31,6 +31,15 @@ export type PeriodRollup = {
   /** The period's activities, one line each, consolidated across its days. */
   items: InsightItem[];
   total_minutes: number;
+  /**
+   * The period's unattributable minutes, summed from its days.
+   *
+   * Carried rather than folded into a group, because there is no group it
+   * belongs to: it is exactly the time whose activity could not be decided. A
+   * week that quietly added it to the largest line would be inventing the
+   * attribution the day already refused to make.
+   */
+  unallocated_minutes: number;
   days_logged: number;
 };
 
@@ -53,7 +62,12 @@ export async function ensureDaySummaries(input: {
     periodEnd: input.periodEnd,
   });
 
-  const out: Array<{ row: DayRow; day: SummaryDayInput; items: InsightItem[] }> = [];
+  const out: Array<{
+    row: DayRow;
+    day: SummaryDayInput;
+    items: InsightItem[];
+    unallocated: number;
+  }> = [];
 
   for (const raw of context.days) {
     const row = raw as DayRow;
@@ -76,10 +90,20 @@ export async function ensureDaySummaries(input: {
       call: input.call,
     });
 
+    /* Null when the reading was discarded as stale — the save that superseded
+       it owns the answer, and this period simply has nothing current for that
+       day yet. Treated exactly like a day nobody could read: no items, and all
+       of its recorded time unattributed. */
+    const items = stored?.status === "READY" ? readItems(stored.items) : [];
     out.push({
       row,
       day: toSummaryDay(row),
-      items: stored.status === "READY" ? readItems(stored.items) : [],
+      items,
+      /* Subtracted here rather than read from the row, so a day summarised
+         before the column was computed still accounts for its time — see
+         `unallocatedFrom`. A day nobody could read attributes nothing, so all
+         of its recorded time falls here, which is the right answer for it. */
+      unallocated: unallocatedFrom(row.working_minutes ?? 0, items),
     });
   }
 
@@ -102,6 +126,7 @@ export async function buildPeriodRollup(input: {
   const days = await ensureDaySummaries(input);
 
   const totalMinutes = days.reduce((n, d) => n + (d.row.working_minutes ?? 0), 0);
+  const unallocatedMinutes = days.reduce((n, d) => n + d.unallocated, 0);
   const dayItems = days.flatMap((d) => d.items);
 
   if (dayItems.length === 0) {
@@ -125,6 +150,7 @@ export async function buildPeriodRollup(input: {
     rollup: {
       items,
       total_minutes: totalMinutes,
+      unallocated_minutes: unallocatedMinutes,
       days_logged: days.length,
     },
   };

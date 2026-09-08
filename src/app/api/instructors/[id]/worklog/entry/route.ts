@@ -97,6 +97,10 @@ export const DayEntry = z.object({
         quantity: z.union([z.number().int().nonnegative(), z.null()]).optional().transform((v) => v ?? null),
         hr: z.number().int().nonnegative().max(24).optional().transform((v) => v ?? 0),
         min: z.number().int().nonnegative().max(600).optional().transform((v) => v ?? 0),
+        /* One short line about this activity. Capped well below the day's own
+           remarks box: this is a note beside a row, and a paragraph here would
+           be a day remark written in the wrong place. */
+        remark: z.string().max(500).optional().transform((v) => v ?? ""),
       }),
     )
     .optional(),
@@ -131,9 +135,26 @@ function fromText(input: { deliverable: string; quantity: string; workingHours: 
     deliverableQuantity: input.quantity.trim() || null,
     workingMinutes: minutes,
     remarks: input.remarks.trim() || null,
-    /* SQL NULL, not JSON null. An older client saving over a day that HAS rows
-       must clear them rather than leave a structure the text no longer matches. */
-    activities: Prisma.DbNull,
+    /* ── One raw activity, one duration — even here ────────────────────────
+     *
+     * This used to store SQL NULL, which is what a day with no rows looks
+     * like, and it was the last path that could still create one: a single
+     * blob of text against a single total, with nothing saying how the total
+     * divided. Every such day reaches the reader as time it cannot attribute.
+     *
+     * So the text is now stored as the one activity it is, carrying the one
+     * duration that was stated for it. Nothing is invented and nothing is
+     * split: if the sentence turns out to describe three activities, the
+     * reader still finds three and still declines to divide the figure between
+     * them — but the SHAPE is now the same everywhere, and `activities IS NULL`
+     * becomes a fact about old rows that no new write can produce.
+     *
+     * The text is not split into lines here either. A line break is not a
+     * statement about time, and turning one into a row boundary would be
+     * inventing the structure this whole path exists because nobody gave. */
+    activities: [
+      { description: deliverable, quantity: null, minutes },
+    ] as unknown as Prisma.InputJsonValue,
   };
 }
 

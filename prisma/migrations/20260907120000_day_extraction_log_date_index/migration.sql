@@ -1,0 +1,56 @@
+-- An index on the column the reconciler ranges over.
+--
+-- `DayExtraction` carried one index: the unique `(instructorId, logDate)`. That
+-- serves a lookup of ONE person's ONE day — the shape the readers use — and it
+-- cannot serve a scan of a date range, because the range column is second and
+-- there is no equality on the first to seek with.
+--
+-- The reconciler asks three questions of this table every pass, and each of them
+-- is a date range:
+--
+--   failures worth retrying     logDate >= since AND status = 'FAILED'
+--   readings from an old build  logDate >= since AND status = 'READY'
+--   the rotating stale slice    logDate >= start AND logDate < end
+--
+-- Without a logDate-leading index each of those is a sequential scan of the
+-- whole table, four times an hour, for ever — on a table that grows by one row
+-- per instructor per working day and never shrinks.
+--
+-- Why `(logDate)` and not `(status, logDate)`: the composite would let the two
+-- status-qualified queries seek, but the window is fourteen days — a few
+-- thousand rows at this deployment's size — so the residual filter after a
+-- logDate range scan is trivial, and a status-leading index cannot serve the
+-- health endpoint's aggregates, which group BY status over a date range with no
+-- status to seek on. One index that serves every reader beats two that each
+-- serve some. It is also the shape `WorklogEntry` already uses for the same
+-- column, and matching it keeps the two sides of the reconciler's join
+-- symmetrical.
+--
+-- ── Plain, not CONCURRENTLY, and IF NOT EXISTS ────────────────────────────
+--
+-- Both halves of that were measured rather than assumed, on a 500,400-row copy
+-- of this table (132 MB — roughly eighteen months of production at a
+-- 1,200-instructor roster):
+--
+--   CREATE INDEX              2.8s, holding a lock that blocks writes
+--   CREATE INDEX CONCURRENTLY 16.1s, blocking nothing
+--
+-- CONCURRENTLY is available here: `prisma migrate deploy` does not wrap this
+-- migration in a transaction, which was verified by running exactly that
+-- statement through it. It is still not the right choice. It costs 5.7x longer
+-- for a saving of under three seconds of blocked writes during a pre-deploy
+-- step, and it brings a failure mode that plain CREATE INDEX does not have: a
+-- CONCURRENTLY build that fails leaves an INVALID index behind, the migration
+-- is recorded as failed, and the deploy stops until somebody drops the index by
+-- hand and runs `prisma migrate resolve`. Trading a three-second write stall for
+-- a manual recovery path is the wrong way round.
+--
+-- If this table is ever found to hold several million rows BEFORE this
+-- migration has been applied, the safe route is to build the index by hand with
+-- CONCURRENTLY and then run `prisma migrate resolve --applied
+-- 20260907120000_day_extraction_log_date_index`. `IF NOT EXISTS` is what makes
+-- that route safe, and it is also what makes a deployment retry safe: the
+-- statement succeeds whether or not the index is already there.
+--
+-- Index only. No data is read, written or transformed by this migration.
+CREATE INDEX IF NOT EXISTS "DayExtraction_logDate_idx" ON "DayExtraction"("logDate");

@@ -37,7 +37,12 @@ import { toDateOnly } from "@/server/time/workday";
  * and returns the stored row untouched when nothing that matters changed, so a
  * save that only moved a remark costs nothing.
  */
-export async function refreshDayInsight(instructorId: string, date: string): Promise<void> {
+export async function refreshDayInsight(
+  instructorId: string,
+  date: string,
+  /** Reconciliation only — see `SummariseInput.retryFailed`. */
+  opts: { retryFailed?: boolean } = {},
+): Promise<void> {
   try {
     const context = await buildCanonicalContext({
       instructorId,
@@ -57,7 +62,13 @@ export async function refreshDayInsight(instructorId: string, date: string): Pro
     }
 
     const sourceHash = contextHash(canonicalJson(context), PROMPT_VERSION_EXTRACT, modelId());
-    await summariseDay({ instructorId, logDate: toDateOnly(date), row, sourceHash });
+    await summariseDay({
+      instructorId,
+      logDate: toDateOnly(date),
+      row,
+      sourceHash,
+      retryFailed: opts.retryFailed,
+    });
   } catch (error) {
     /* Never rethrown. The write it followed is already committed and answered,
        and a day left un-normalised is a state every reader already renders. */

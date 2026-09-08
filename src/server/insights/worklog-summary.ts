@@ -18,6 +18,8 @@
  * wrong about.
  */
 import { graniteStructured } from "@/server/ai/workers-ai";
+import { withProviderSlot } from "@/server/ai/concurrency";
+import { aiInsightsDisabled } from "@/server/ai/kill-switch";
 import { generateStructured } from "@/server/ai/gemini";
 
 export type SummaryLevel = "DAILY" | "WEEKLY" | "MONTHLY";
@@ -29,6 +31,16 @@ export type SummaryActivityInput = {
   quantity: number | null;
   hours: number | null;
   minutes: number | null;
+  /**
+   * The instructor's own note about THIS activity, where they wrote one.
+   *
+   * Distinct from the day's `remarks` below, and the distinction is the whole
+   * reason this exists: a day-level remark belongs to the day and attaching it
+   * to each activity would put "left early" into the label for a morning class.
+   * A note written against one row is about that row and nothing else, so it is
+   * the only remark that can safely reach a label.
+   */
+  remark: string | null;
 };
 
 export type SummaryDayInput = {
@@ -94,6 +106,14 @@ export type InsightItem = InsightSemantics & {
    * duration to zero and lost the day.
    */
   sourceIndex?: number;
+  /**
+   * The activity note this was read with.
+   *
+   * Internal, never rendered. Held so the next normalisation can tell a row
+   * whose NOTE changed from one that did not: the phrase depends only on the
+   * words, so a note edit re-reads the structure and never the action.
+   */
+  sourceRemark?: string;
 };
 
 /**
@@ -226,6 +246,43 @@ export const STAGE_B_SYSTEM = [
   'Return only: {"subject": "..."|null, "topics": [...], "subtopics": [...]}',
 ].join("\n");
 
+/**
+ * The extra paragraph a note earns, and only then.
+ *
+ * ── Why this is appended rather than always present ───────────────────────
+ * Most rows have no note, and for those the prompt below is never reached — so
+ * the instruction Stage B receives for them is byte-for-byte what it was
+ * before. That is what lets a note be added to the product without a prompt
+ * version bump: nothing about how an existing day is read has changed, so
+ * invalidating every stored reading would be paying to recompute identical
+ * answers.
+ *
+ * The note may only make the SUBJECT and TOPICS more specific. It is shown a
+ * phrase that is already final, and it is told again here that the phrase and
+ * the action are not its to touch — because a note is exactly the kind of extra
+ * context that tempts a small model to rewrite the verb it was given.
+ */
+const STAGE_B_NOTE_RULES = [
+  "",
+  "The instructor also wrote a short note against THIS activity. Use it only to",
+  "make the subject and topics more specific.",
+  "",
+  '  phrase "Meeting with Manager", note "student attendance"',
+  '    -> subject null, topics ["Student Attendance"]',
+  '  phrase "Teaching Java", note "inheritance and polymorphism"',
+  '    -> subject "Java", topics ["OOP"],',
+  '       subtopics ["Inheritance", "Polymorphism"]',
+  "",
+  "The note NEVER changes the phrase and NEVER changes the action. A note saying",
+  "the session was attended, prepared for or observed does not make Teaching into",
+  "Attending — the phrase you were given has already settled that, and it stands",
+  "whatever the note says.",
+  "",
+  "If the note says nothing about what the work was ABOUT — how it went, who was",
+  "there, that it ran late — ignore it entirely and answer as though it were",
+  "absent.",
+].join("\n");
+
 export const STAGE_B_SCHEMA = {
   type: "object",
   properties: {
@@ -296,9 +353,29 @@ export const summaryCall: ProviderCall = (instruction, system, schema, label) =>
     temperature: 0,
     maxOutputTokens: 512,
   };
-  return process.env.SUMMARY_PROVIDER === "gemini"
-    ? generateStructured(instruction, shared)
-    : graniteStructured(instruction, shared);
+  /* ── Bounded, and bounded HERE ──────────────────────────────────────────
+   * Every summarisation request in the process passes through this function,
+   * so this is the one place a ceiling can be applied to both stages at once.
+   * The provider and its rate limit are shared, so two separate limits would
+   * only add up to a bigger one.
+   *
+   * The dispatch below is unchanged: which provider answers, with which
+   * options, is exactly what it was. This only decides WHEN the request is
+   * allowed to leave. */
+  /* The backstop for the emergency stop. `summariseDay` already declines to
+     generate when it is on, so nothing should reach this line — which is
+     exactly why the check belongs here too: this is the last point before a
+     request leaves the process, and a future caller that forgets the switch
+     must not be the thing that discovers it was forgotten. */
+  if (aiInsightsDisabled()) {
+    throw new Error("AI insight generation is disabled (DISABLE_AI_INSIGHTS=1)");
+  }
+
+  return withProviderSlot(() =>
+    process.env.SUMMARY_PROVIDER === "gemini"
+      ? generateStructured(instruction, shared)
+      : graniteStructured(instruction, shared),
+  );
 };
 
 /** One retry. A second refusal is a real problem with the text, not a blip. */
@@ -400,9 +477,25 @@ export async function structureActivity(
   activity: string,
   rawText: string,
   call: ProviderCall = summaryCall,
+  /** The instructor's note about this activity, where they wrote one. */
+  note?: string | null,
 ): Promise<ActivityStructure> {
-  const instruction = JSON.stringify({ activity, rawText }, null, 2);
-  const reply = await call(instruction, STAGE_B_SYSTEM, STAGE_B_SCHEMA, "stage=B");
+  const trimmedNote = note?.trim() ?? "";
+  /* With no note, both halves of this call are exactly what they were before
+     notes existed — same system prompt, same instruction, same key. That is
+     deliberate: it is what makes the feature free for every day that does not
+     use it, and it is why no stored reading had to be thrown away for it. */
+  const instruction = JSON.stringify(
+    trimmedNote ? { activity, rawText, note: trimmedNote } : { activity, rawText },
+    null,
+    2,
+  );
+  const reply = await call(
+    instruction,
+    trimmedNote ? `${STAGE_B_SYSTEM}\n${STAGE_B_NOTE_RULES}` : STAGE_B_SYSTEM,
+    STAGE_B_SCHEMA,
+    trimmedNote ? "stage=B note" : "stage=B",
+  );
   if (!reply.ok) {
     console.info(`[stage-b] ${activity} — provider: ${reply.reason}`);
     return NO_STRUCTURE;

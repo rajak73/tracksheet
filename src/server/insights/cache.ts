@@ -62,6 +62,11 @@ export type InsightPayload = {
    */
   items?: Array<{ activity: string; durationMinutes: number }>;
   total_minutes?: number;
+  /**
+   * The period's minutes no activity could claim. Stored beside the items so a
+   * cached period can be reconciled without re-reading its days.
+   */
+  unallocated_minutes?: number;
   days_logged?: number;
 };
 

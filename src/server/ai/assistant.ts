@@ -58,6 +58,7 @@ import { JUDGEMENT_TERMS, UNSUPPORTED_ASSERTIONS } from "@/server/ai/judgement-g
 import { toDateOnly } from "@/server/time/workday";
 import { BRIEF_TYPE } from "@/server/ai/brief-type";
 import { pseudonymise } from "@/server/ai/pseudonyms";
+import { aiInsightsDisabled } from "@/server/ai/kill-switch";
 
 export { BRIEF_TYPE } from "@/server/ai/brief-type";
 
@@ -437,6 +438,14 @@ export async function assistantInsight(
   scope: TenantScope,
   opts: { refresh?: boolean } = {},
 ): Promise<AssistantOutcome> {
+  /* The emergency stop covers this too. It is a different feature from the
+     worklog insights, on a different prompt, but it is the same provider and
+     the same bill — a stop that left one model endpoint answering would not be
+     one. `not_configured` is the existing "this is not available right now"
+     state, which every caller already renders without treating it as an error.
+   */
+  if (aiInsightsDisabled()) return { available: false, reason: "not_configured" };
+
   // Checked BEFORE anything expensive. Building an admin context runs the
   // analytics engine twice for every university in the platform, and doing that
   // only to discover there is nobody to send it to is pure waste — nothing is

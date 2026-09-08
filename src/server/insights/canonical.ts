@@ -46,6 +46,16 @@ export type CanonicalDayInsight = {
   status: InsightStatus;
   items: InsightItem[];
   total_minutes: number;
+  /**
+   * The recorded minutes no single activity could claim.
+   *
+   * A raw line that produced several phrases had ONE duration between them, and
+   * splitting it would be an invention — so none of them carries it and it is
+   * reported here instead, against the day rather than any activity in it.
+   *
+   * `total_minutes = sum(items.durationMinutes) + unallocated_minutes`, always.
+   */
+  unallocated_minutes: number;
   raw_text: string | null;
   cached: boolean;
   generated_at: string | null;
@@ -57,10 +67,30 @@ export type CanonicalPeriodInsight = {
   status: InsightStatus;
   items: InsightItem[];
   total_minutes: number;
+  /** The period's days' unallocated minutes, summed. See the day's own note. */
+  unallocated_minutes: number;
   days_logged: number;
   cached: boolean;
   generated_at: string | null;
 };
+
+/**
+ * The recorded minutes a day's reading did not attribute to any one activity.
+ *
+ * ── Derived, though it is also stored ─────────────────────────────────────
+ * `DayExtraction.unallocatedMinutes` holds this too, and is written whenever a
+ * day is read. But a row written before that column was computed holds a stale
+ * zero, and its hash still matches, so nothing would ever recompute it — a week
+ * containing such a day reported less time than the week actually recorded and
+ * there was no edit anyone could make to correct it.
+ *
+ * Subtracting is the same arithmetic the writer does and needs nothing stored,
+ * so every reader does it here from the items in front of it. That makes the
+ * invariant hold for rows written before it existed, with no re-reading and no
+ * model call.
+ */
+export const unallocatedFrom = (recordedMinutes: number, items: InsightItem[]): number =>
+  Math.max(0, recordedMinutes - items.reduce((n, item) => n + item.durationMinutes, 0));
 
 /** The stored items, read back defensively — the column is JSON. */
 export function readItems(value: unknown): InsightItem[] {
@@ -81,6 +111,7 @@ export function readItems(value: unknown): InsightItem[] {
       durationMinutes: typeof v.durationMinutes === "number" ? v.durationMinutes : 0,
       ...(typeof v.sourceText === "string" ? { sourceText: v.sourceText } : {}),
       ...(typeof v.sourceIndex === "number" ? { sourceIndex: v.sourceIndex } : {}),
+      ...(typeof v.sourceRemark === "string" ? { sourceRemark: v.sourceRemark } : {}),
     });
   }
   return out;
@@ -124,6 +155,7 @@ export async function readCanonicalDays(input: {
         status: "EMPTY",
         items: [],
         total_minutes: 0,
+        unallocated_minutes: 0,
         raw_text: null,
         cached: false,
         generated_at: null,
@@ -136,11 +168,19 @@ export async function readCanonicalDays(input: {
     const expected = contextHash(canonicalJson(context!), version, model);
     const row = stored.get(instructorId);
     const current = row?.sourceHash === expected;
+    const ready = Boolean(current && row!.status === "READY");
+    const items = ready ? readItems(row!.items) : [];
+    const recorded = day.working_minutes ?? 0;
 
     out.set(instructorId, {
       status: current ? (row!.status as InsightStatus) : "PENDING",
-      items: current && row!.status === "READY" ? readItems(row!.items) : [],
-      total_minutes: day.working_minutes ?? 0,
+      items,
+      total_minutes: recorded,
+      /* Only meaningful beside a reading. With no current extraction there are
+         no attributed minutes either, and reporting the whole day as
+         unallocated would describe a day nobody has read yet as one that could
+         not be read. */
+      unallocated_minutes: ready ? unallocatedFrom(recorded, items) : 0,
       raw_text: day.deliverable,
       cached: Boolean(current),
       generated_at: current ? row!.generatedAt.toISOString() : null,
@@ -193,6 +233,7 @@ export async function readCanonicalPeriods(input: {
         status: "EMPTY",
         items: [],
         total_minutes: 0,
+        unallocated_minutes: 0,
         days_logged: 0,
         cached: false,
         generated_at: null,
@@ -203,12 +244,18 @@ export async function readCanonicalPeriods(input: {
     const expected = contextHash(canonicalJson(context!), version, model);
     const row = stored.get(instructorId);
     const current = row?.contextHash === expected;
-    const payload = current ? (row!.insightPayload as { items?: unknown } | null) : null;
+    const payload = current
+      ? (row!.insightPayload as { items?: unknown; unallocated_minutes?: unknown } | null)
+      : null;
 
     out.set(instructorId, {
       status: current ? (row!.status as InsightStatus) : "PENDING",
       items: current && row!.status === "READY" ? readItems(payload?.items) : [],
       total_minutes: totalMinutes,
+      unallocated_minutes:
+        current && row!.status === "READY" && typeof payload?.unallocated_minutes === "number"
+          ? payload.unallocated_minutes
+          : 0,
       days_logged: days.length,
       cached: Boolean(current),
       generated_at: current ? row!.generatedAt.toISOString() : null,

@@ -28,6 +28,7 @@ import { toDateOnly } from "@/server/time/workday";
 import {
   labelText,
   structureActivity,
+  type ActivityStructure,
   type InsightItem,
   type ProviderCall,
   type SummaryDayInput,
@@ -35,9 +36,11 @@ import {
 import {
   readCanonicalDays,
   readItems,
+  unallocatedFrom,
   type CanonicalDayInsight,
   type InsightStatus,
 } from "./canonical";
+import { aiInsightsDisabled } from "@/server/ai/kill-switch";
 
 /**
  * What a day's cell renders.
@@ -80,6 +83,11 @@ export function toSummaryDay(row: DayRow): SummaryDayInput {
         quantity: r.quantity,
         hours: Math.floor(r.minutes / 60),
         minutes: r.minutes % 60,
+        /* The note written against THIS row. The day's own remarks are below
+           and stay there: a remark about the day is not a fact about any one
+           activity in it, and pinning it to each would put "left early" into
+           the label for a morning class. */
+        remark: r.remark ?? null,
       })),
       remarks,
     };
@@ -98,7 +106,7 @@ export function toSummaryDay(row: DayRow): SummaryDayInput {
   return {
     date: row.log_date,
     activities: text
-      ? [{ text, quantity: null, hours: Math.floor(recorded / 60), minutes: recorded % 60 }]
+      ? [{ text, quantity: null, hours: Math.floor(recorded / 60), minutes: recorded % 60, remark: null }]
       : [],
     remarks,
   };
@@ -123,34 +131,132 @@ export function canonicalDay(row: DayRow): string {
  * pay for it. A database lock rather than an in-process one, because the app
  * runs more than one instance.
  */
-export async function summariseDay(input: {
+type SummariseInput = {
   instructorId: string;
   logDate: Date;
   row: DayRow;
   sourceHash: string;
   call?: ProviderCall;
-}) {
+  /**
+   * Try again even though the stored row already matches this source.
+   *
+   * ── Why a FAILED row would otherwise never be retried ─────────────────
+   * A failure is written with the SAME source hash as the reading that failed —
+   * it has to be, or the row could not describe which version of the day it
+   * failed on. But that makes it "current" by the only test anything applies,
+   * so every later call short-circuits on it and returns the failure. A day
+   * whose provider was briefly down was therefore stuck for ever: the worklog
+   * never changed, so the hash never changed, so nothing ever asked again.
+   *
+   * Set ONLY by reconciliation, and only for failures worth another attempt.
+   * Leaving it off everywhere else is deliberate: a page read or a save that
+   * changed nothing must not re-run a failing day, or a broken provider is
+   * asked again by every viewer of every roster.
+   */
+  retryFailed?: boolean;
+};
+
+/**
+ * Refreshes already running in THIS process, keyed by day and source.
+ *
+ * The database lock below is what makes two instances safe. This is only about
+ * the same instance being asked twice — a save and a page view landing
+ * together, or a reconciliation pass meeting a live edit — and it turns the
+ * second ask into a wait on the first rather than a second set of provider
+ * calls for an identical question.
+ */
+const inFlight = new Map<string, Promise<Awaited<ReturnType<typeof generateDay>>>>();
+
+/**
+ * Summarise a day, unless it is already current.
+ *
+ * Returns null when the result was DISCARDED because the worklog changed while
+ * it was being computed. That is not a failure: the save which changed it
+ * scheduled its own refresh, and that one owns the answer. Callers treat null
+ * as "no current insight yet", which is a state every reader already renders.
+ */
+export async function summariseDay(input: SummariseInput) {
   const existing = await prisma.dayExtraction.findUnique({
     where: { instructorId_logDate: { instructorId: input.instructorId, logDate: input.logDate } },
   });
-  if (existing && existing.sourceHash === input.sourceHash) return existing;
+  if (existing && isCurrent(existing, input)) return existing;
 
-  const lockKey = `summary:${input.instructorId}:${input.logDate.toISOString().slice(0, 10)}`;
+  /* ── The emergency stop ─────────────────────────────────────────────────
+   * Checked HERE because every path that generates a day passes through this
+   * function: the save-time refresh, the reconciler, the period rollup and a
+   * reader asking for a day that has none. One check, and no path around it.
+   *
+   * Checked AFTER the currentness test above, so a day that already has its
+   * answer still returns it — switching model calls off must not take away the
+   * readings that have already been paid for.
+   *
+   * Returns null rather than the stale row: null is what this function already
+   * means by "no current insight yet", and every reader renders it as Pending.
+   * Nothing is written, nothing is deleted, and no FAILED row is recorded —
+   * a day whose insight was never attempted has not failed. */
+  if (aiInsightsDisabled()) return null;
 
-  return prisma.$transaction(
-    async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+  /* The retry flag is part of the identity: a reader's ordinary call and a
+     reconciliation retry of the same day are different questions, and sharing
+     one promise between them would let the reader's call — which must not
+     re-run a failure — receive the retry's answer, or worse, suppress it. */
+  const key = `${input.instructorId}\u0000${dayKey(input.logDate)}\u0000${input.sourceHash}\u0000${input.retryFailed ? "retry" : "read"}`;
+  const running = inFlight.get(key);
+  if (running) return running;
 
-      // Re-read inside the lock: whoever held it first may have written the
-      // very row this call was about to pay for.
-      const fresh = await tx.dayExtraction.findUnique({
-        where: {
-          instructorId_logDate: { instructorId: input.instructorId, logDate: input.logDate },
-        },
-      });
-      if (fresh && fresh.sourceHash === input.sourceHash) return fresh;
+  const started = generateDay(input, existing).finally(() => inFlight.delete(key));
+  inFlight.set(key, started);
+  return started;
+}
+
+const dayKey = (date: Date) => date.toISOString().slice(0, 10);
+
+/**
+ * Whether a stored row already answers this question.
+ *
+ * The hash decides, except for a failure the caller has asked to retry — see
+ * `retryFailed`. A READY row matching the hash is always the answer.
+ */
+const isCurrent = (
+  row: { sourceHash: string; status: string },
+  input: { sourceHash: string; retryFailed?: boolean },
+) =>
+  row.sourceHash === input.sourceHash &&
+  !(input.retryFailed === true && row.status === "FAILED");
+
+/**
+ * The work itself — and deliberately NOT inside a transaction.
+ *
+ * ── Why the model no longer runs inside the lock ──────────────────────────
+ * It used to. The advisory lock, the reads, both provider stages and the write
+ * all sat in one `$transaction` with a sixty-second timeout, so every refresh
+ * in flight held a database connection for as long as the provider took to
+ * answer. That is a connection pool measured in single digits being held by
+ * work that is entirely network-bound, and a shift full of instructors saving
+ * at five o'clock would exhaust it — the symptom being "Unable to start a
+ * transaction in the given time" on requests that have nothing to do with AI.
+ *
+ * So the slow half runs with no connection held at all, and the database is
+ * touched twice: once to read what can be reused, and once, briefly, to write.
+ */
+async function generateDay(
+  input: SummariseInput,
+  existing: { items: unknown; status: string } | null,
+) {
+  {
+      /* What the last normalisation settled, read before the work rather than
+         inside a lock during it. Reusing a stale template is harmless: the
+         write below refuses to land if the source has moved on. */
+      const fresh = existing;
 
       const day = toSummaryDay(input.row);
+      /* The day's own recorded total, which every minute below is accounted
+         against. Named here rather than inside `toSummaryDay`, where it used to
+         live: the FAILED branch already referred to it and there was nothing
+         bound to the name, so a day that could not be read threw a
+         ReferenceError instead of being written as FAILED — and the caller
+         swallows throws, so the day stayed Pending for ever. */
+      const recorded = input.row.working_minutes ?? 0;
 
       /* ── What the last normalisation already settled ──────────────────
        *
@@ -187,7 +293,15 @@ export async function summariseDay(input: {
 
       /* One reading per DISTINCT sentence, not per row. Two identical lines are
          the same question, and asking it twice is paying twice for one answer;
-         each row still keeps its own duration below. */
+         each row still keeps its own duration below.
+
+         Keyed on the WORDS alone, deliberately — the note is not part of the
+         key here. A phrase and its action come from the sentence, and the note
+         is not the sentence. Keying Stage A on the note too would re-read the
+         verb every time somebody clarified what a meeting had been about, and
+         re-reading a verb is the one way to lose it. Clarifying a note must
+         never be able to turn Attending into Teaching, so the stage that
+         decides that is never asked again. */
       const distinct = [...new Set(day.activities.map((a) => a.text))].filter(
         (text) => !templateByText.has(text),
       );
@@ -204,21 +318,52 @@ export async function summariseDay(input: {
         return { reused: null, fresh: freshByText.get(activity.text) ?? null };
       });
 
-      /* Stage B runs only for the lines Stage A just read. It gets the settled
-         phrase and the raw text and returns only subject and topics — it has no
-         field for the phrase or the action, so it cannot overwrite either. */
-      /* Stage B likewise runs once per distinct new sentence. It gets the
-         settled phrase and the raw text and returns only subject and topics —
-         it has no field for the phrase or the action, so it cannot overwrite
-         either. When it fails it answers with nothing. */
-      const structureByText = new Map<string, Awaited<ReturnType<typeof structureActivity>>[]>();
+      /* ── Stage B: keyed on the sentence AND the note ─────────────────────
+       *
+       * It gets the settled phrase, the raw text and the row's note, and
+       * returns only subject, topics and subtopics — it has no field for the
+       * phrase or the action, so it cannot overwrite either whatever the note
+       * says. When it fails it answers with nothing.
+       *
+       * The structure is the half a note is allowed to change, so this is where
+       * the note belongs in the key: a row whose note was edited needs asking
+       * again even though its phrase has not moved, and a row whose note did
+       * not change reuses what is stored. That is what makes a note edit cost
+       * one Stage B call and no Stage A call at all.
+       *
+       * Still one call per distinct pair, not per row: two rows saying and
+       * noting the same thing are one question. */
+      const noteOf = (value: string | null | undefined) => (value ?? "").trim();
+      const structureKey = (text: string, note: string) => `${text}\u0000${note}`;
+      const NO_STRUCTURE: ActivityStructure = { subject: null, topics: [], subtopics: [] };
+
+      const pending = new Map<
+        string,
+        { text: string; note: string; phrases: Array<{ activity: string }> }
+      >();
+      day.activities.forEach((activity, index) => {
+        const note = noteOf(activity.remark);
+        const result = labelled[index]!;
+        /* Read once already, under this same note: the stored items carry the
+           answer and there is nothing to ask. */
+        if (result.reused && noteOf(result.reused[0]!.sourceRemark) === note) return;
+        const phrases: Array<{ activity: string }> | null =
+          result.reused ?? (result.fresh?.ok ? result.fresh.activities : null);
+        if (!phrases || phrases.length === 0) return;
+        const key = structureKey(activity.text, note);
+        if (!pending.has(key)) pending.set(key, { text: activity.text, note, phrases });
+      });
+
+      const structureByKey = new Map<string, ActivityStructure[]>();
       await Promise.all(
-        distinct.map(async (text) => {
-          const read = freshByText.get(text);
-          if (!read?.ok) return;
-          structureByText.set(
-            text,
-            await Promise.all(read.activities.map((a) => structureActivity(a.activity, text, input.call))),
+        [...pending].map(async ([key, work]) => {
+          structureByKey.set(
+            key,
+            await Promise.all(
+              work.phrases.map((phrase) =>
+                structureActivity(phrase.activity, work.text, input.call, work.note),
+              ),
+            ),
           );
         }),
       );
@@ -228,15 +373,50 @@ export async function summariseDay(input: {
       labelled.forEach((result, index) => {
         const source = day.activities[index]!;
         const minutes = (source.hours ?? 0) * 60 + (source.minutes ?? 0);
+        const note = noteOf(source.remark);
+        const key = structureKey(source.text, note);
+
+        /* Built field by field rather than spread from whatever was stored.
+           Reuse hands back a whole previous item, and spreading one would carry
+           its old note forward onto a row whose note has since been deleted —
+           the reading would then claim a context the instructor had removed. */
+        const push = (
+          phrase: { activity: string; action: string | null },
+          structure: ActivityStructure,
+          share: number,
+        ) => {
+          items.push({
+            activity: phrase.activity,
+            action: phrase.action,
+            subject: structure.subject,
+            topics: structure.topics,
+            subtopics: structure.subtopics,
+            durationMinutes: share,
+            /* Kept so the next edit can recognise this line, tell two identical
+               lines apart, and tell a changed note from an unchanged one. */
+            sourceText: source.text,
+            sourceIndex: index,
+            ...(note === "" ? {} : { sourceRemark: note }),
+          });
+        };
 
         if (result.reused) {
-          /* The words are the same; the minutes may not be. Duration is
-             re-attached from the row as it stands now, which is exactly what
-             makes a duration-only edit cost nothing. */
+          /* The words are the same; the minutes may not be, and nor may the
+             note. Duration is re-attached from the row as it stands now, which
+             is what makes a duration-only edit cost nothing, and the structure
+             is kept only when the note it was read under is still the note on
+             the row. */
           const share = result.reused.length === 1 ? minutes : 0;
-          for (const item of result.reused) {
-            items.push({ ...item, durationMinutes: share, sourceIndex: index });
-          }
+          const settled = noteOf(result.reused[0]!.sourceRemark) === note;
+          result.reused.forEach((item, phraseIndex) => {
+            push(
+              item,
+              settled
+                ? { subject: item.subject, topics: item.topics, subtopics: item.subtopics }
+                : (structureByKey.get(key)?.[phraseIndex] ?? NO_STRUCTURE),
+              share,
+            );
+          });
           return;
         }
 
@@ -247,31 +427,36 @@ export async function summariseDay(input: {
         }
         /* A line that produced several phrases had ONE duration between them.
            Splitting it would be an invention, so each phrase renders without a
-           figure and the day's Working Hours column still shows the total. */
+           figure and the difference is reported against the day instead — see
+           `unallocated` below. */
         const share = read.activities.length === 1 ? minutes : 0;
         read.activities.forEach((labelledActivity, phraseIndex) => {
-          const structure = structureByText.get(source.text)?.[phraseIndex] ?? {
-            subject: null,
-            topics: [],
-            subtopics: [],
-          };
-          items.push({
-            activity: labelledActivity.activity,
-            action: labelledActivity.action,
-            subject: structure.subject,
-            topics: structure.topics,
-            subtopics: structure.subtopics,
-            durationMinutes: share,
-            /* Kept so the next edit can recognise this line, and tell two
-               identical lines apart. */
-            sourceText: source.text,
-            sourceIndex: index,
-          });
+          push(labelledActivity, structureByKey.get(key)?.[phraseIndex] ?? NO_STRUCTURE, share);
         });
       });
 
       const ok = items.length > 0;
       if (!ok) failure ??= "no activity could be labelled";
+
+      /* ── Every recorded minute lands in exactly one of two places ─────────
+       *
+       * A row that produced ONE phrase carries its own minutes; a row that
+       * produced several had one figure between them and carries none, because
+       * splitting it would be an invention. Those unattributed minutes did not
+       * stop existing — until now they were simply dropped, and a day recording
+       * 6 hr 15 m across four phrases reported four activities and no time at
+       * all, with the difference accounted nowhere.
+       *
+       * So the remainder is stored rather than discarded:
+       *
+       *     recorded = attributed + unallocated
+       *
+       * holds for every day, by construction. `max(0, …)` is belt and braces —
+       * an item can only ever carry minutes its own row supplied, so the sum
+       * cannot exceed the total — but a stored negative would be worse than a
+       * stored zero if it ever did. */
+      const attributed = items.reduce((n, item) => n + item.durationMinutes, 0);
+      const unallocated = Math.max(0, recorded - attributed);
 
       const common = {
         sourceHash: input.sourceHash,
@@ -288,7 +473,7 @@ export async function summariseDay(input: {
                it has always held "the structured reading of this day", which is
                exactly what these items are. */
             items: items as unknown as Prisma.InputJsonValue,
-            unallocatedMinutes: 0,
+            unallocatedMinutes: unallocated,
             summary: Prisma.DbNull,
             lastError: null,
             failureKind: null,
@@ -303,16 +488,80 @@ export async function summariseDay(input: {
             failureKind: failure?.startsWith("provider") ? "provider" : "structure",
           };
 
-      return tx.dayExtraction.upsert({
-        where: {
-          instructorId_logDate: { instructorId: input.instructorId, logDate: input.logDate },
+      /* ── The write, and only the write, in a transaction ────────────────
+       *
+       * Short by construction: a lock, two reads and an upsert, with no network
+       * call anywhere inside it. The timeout is correspondingly small — if this
+       * cannot finish in ten seconds the database is in trouble, and waiting a
+       * minute for it would only hold a connection somebody else needs. */
+      const lockKey = `summary:${input.instructorId}:${dayKey(input.logDate)}`;
+
+      return prisma.$transaction(
+        async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+
+          const current = await tx.dayExtraction.findUnique({
+            where: {
+              instructorId_logDate: {
+                instructorId: input.instructorId,
+                logDate: input.logDate,
+              },
+            },
+          });
+          /* Somebody else answered the same question while this was working.
+             Their row is this row; writing it again would change nothing —
+             unless this IS the retry of that row's failure. */
+          if (current && isCurrent(current, input)) return current;
+
+          /* ── Refusing to overwrite newer work ─────────────────────────
+           *
+           * The source is re-read as it stands NOW, and this result is written
+           * only if the worklog still hashes to what it was read from.
+           *
+           * Without this, an older refresh could land on top of a newer one:
+           * two saves of the same day queue two refreshes, they are serialised
+           * by the lock in whatever order they finish, and the equality check
+           * above only skips a write when the hashes MATCH — it never asked
+           * whether the stored row was newer. The later save's insight could
+           * therefore be replaced by the earlier save's, and nothing would ever
+           * correct it, because from then on the stored hash matched a version
+           * of the day that no longer existed.
+           *
+           * A save committing between this read and the upsert is not a
+           * problem: it schedules its own refresh, which takes this same lock
+           * afterwards and finds a hash that no longer matches. */
+          const live = contextHash(
+            canonicalJson(
+              await buildCanonicalContext({
+                instructorId: input.instructorId,
+                periodStart: dayKey(input.logDate),
+                periodEnd: dayKey(input.logDate),
+              }),
+            ),
+            PROMPT_VERSION_EXTRACT,
+            modelId(),
+          );
+          if (live !== input.sourceHash) {
+            console.info(
+              `[insight] discarded a stale reading for ${input.instructorId} ${dayKey(input.logDate)} — the worklog changed while it was being read`,
+            );
+            return current;
+          }
+
+          return tx.dayExtraction.upsert({
+            where: {
+              instructorId_logDate: {
+                instructorId: input.instructorId,
+                logDate: input.logDate,
+              },
+            },
+            create: { instructorId: input.instructorId, logDate: input.logDate, ...data },
+            update: data,
+          });
         },
-        create: { instructorId: input.instructorId, logDate: input.logDate, ...data },
-        update: data,
-      });
-    },
-    { timeout: 60_000 },
-  );
+        { timeout: 10_000 },
+      );
+  }
 }
 
 export async function serveDayInsight(input: {
@@ -337,6 +586,7 @@ export async function serveDayInsight(input: {
       status: "EMPTY",
       items: [],
       total_minutes: 0,
+      unallocated_minutes: 0,
       raw_text: null,
       cached: false,
       generated_at: null,
@@ -373,11 +623,20 @@ export async function serveDayInsight(input: {
     call: input.call,
   });
 
+  /* Discarded as stale: the worklog changed while this was being read, and the
+     save that changed it scheduled the refresh that owns the answer. The honest
+     reply is what the canonical reader already said — pending. */
+  if (!written) return { ...canonical, scope };
+
   return {
     scope,
     status: written.status as InsightStatus,
     items: written.status === "READY" ? readItems(written.items) : [],
     total_minutes: row.working_minutes ?? 0,
+    unallocated_minutes:
+      written.status === "READY"
+        ? unallocatedFrom(row.working_minutes ?? 0, readItems(written.items))
+        : 0,
     raw_text: row.deliverable,
     cached: false,
     generated_at: written.generatedAt.toISOString(),
