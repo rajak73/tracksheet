@@ -3,7 +3,7 @@ import { prisma } from "@/server/db";
 import { withAuth } from "@/server/http/route";
 import { ApiError } from "@/server/http/errors";
 import { instructorWhere, narrowManager } from "@/server/auth/scope";
-import { assertValidDate } from "@/server/time/schedule-windows";
+import { assertBulkRange } from "@/server/http/date-range";
 import { readCanonicalDays, readCanonicalPeriods } from "@/server/insights/canonical";
 
 /**
@@ -35,8 +35,16 @@ import { readCanonicalDays, readCanonicalPeriods } from "@/server/insights/canon
  * so.
  */
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const SCOPES = new Set(["DAY", "WEEK", "MONTH"]);
+
+/**
+ * The most people one request may name.
+ *
+ * Comfortably above the largest page the roster sheet draws, and far below the
+ * length at which a URL starts being truncated by something in the middle. A
+ * caller wanting more than that omits `ids` and gets the whole roster.
+ */
+const MAX_IDS = 250;
 
 export const GET = withAuth(async ({ scope, req }) => {
   const sp = req.nextUrl.searchParams;
@@ -44,11 +52,10 @@ export const GET = withAuth(async ({ scope, req }) => {
   const to = sp.get("to") ?? "";
   const scopeType = (sp.get("scope") ?? "").toUpperCase();
 
-  if (!DAY.test(from) || !DAY.test(to) || from > to) {
-    throw new ApiError(400, "BAD_RANGE", "Give a from and to date, as YYYY-MM-DD.");
-  }
-  assertValidDate(from);
-  assertValidDate(to);
+  /* Shape, calendar validity AND length, from the one place that decides it.
+     This endpoint answers for the whole authorised roster, so an unbounded
+     range here is a request that walks every date for every person. */
+  assertBulkRange(from, to);
   if (!SCOPES.has(scopeType)) {
     throw new ApiError(400, "BAD_SCOPE", "`scope` must be DAY, WEEK or MONTH.");
   }
@@ -64,7 +71,40 @@ export const GET = withAuth(async ({ scope, req }) => {
         : { ...instructorWhere(scope), ...narrowManager(scope, null), user: { isActive: true } },
     select: { id: true },
   });
-  const instructorIds = roster.map((r) => r.id);
+
+  /* ── Asking for the people on screen, and only them ──────────────────────
+   *
+   * The roster sheet pages: it shows fifty people out of an administrator's
+   * thousand, and reading a thousand periods to render fifty cells is work
+   * nobody asked for. So the caller may name the ids it is about to draw.
+   *
+   * ── The ids are a NARROWING, never a widening ────────────────────────────
+   * The authorised roster is read first, from the session, exactly as it was
+   * before this parameter existed. What the caller sends is then INTERSECTED
+   * with it. An id belonging to somebody else's roster is not refused with an
+   * error that would confirm the id exists — it simply is not in the answer,
+   * which is the same thing that happens to an id that never existed.
+   *
+   * Omitting the parameter still answers for the whole authorised roster, which
+   * is what the export path wants: everything the viewer may see, in one read,
+   * rather than a thousand ids in a URL. */
+  const authorised = new Set(roster.map((r) => r.id));
+  const asked = (sp.get("ids") ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+
+  if (asked.length > MAX_IDS) {
+    throw new ApiError(
+      400,
+      "TOO_MANY_IDS",
+      `Ask about at most ${MAX_IDS} people at a time, or omit \`ids\` for the whole roster.`,
+    );
+  }
+
+  const instructorIds =
+    asked.length > 0 ? asked.filter((id) => authorised.has(id)) : [...authorised];
+
   if (instructorIds.length === 0) return NextResponse.json({ insights: {} });
 
   const read =
