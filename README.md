@@ -347,10 +347,28 @@ They are never added together and never reconciled. The Deliverable column on
 the sheet deliberately does not sum to Working Hours, and the muted lines are
 what says so.
 
+## The raw record is `WorklogEntry`
+
+An instructor's day is one row in `WorklogEntry`, written by
+`POST /api/instructors/:id/worklog/entry` and holding the four fields the form
+collects: deliverable, quantity, working minutes, remarks. Everything derived —
+`DayExtraction`, the insight cache, the rollup metrics, worklog coverage — hangs
+off it.
+
+`ActivityLog` is mapped to `ActivityLog_deprecated` and nothing writes it. It
+predates the one-row-per-day worklog and kept clock ranges, an activity
+taxonomy, and its own status enum. Passages below that describe it are kept as a
+record of how the product used to work; they do not describe the current write
+path. Two features that depended on those clock ranges are gone with them: the
+schedule screen's planned-versus-recorded pairing, and the exception engine's
+interval detectors. "Which expected days have no worklog" is answered by
+`readWorklogCoverage`, which understands working weeks, holidays, approved
+leave, start dates and exits.
+
 ## The model is called once, and never again
 
 **The rule.** Gemini is called at exactly one moment: when an instructor's raw
-text becomes structured `ActivityLog` rows. Every number after that — today's
+text becomes a structured reading of their day. Every number after that — today's
 hours, this week's, this month's, a comparison between two of them, any total
 on any dashboard, report or export — is arithmetic over the stored rows.
 
@@ -626,11 +644,34 @@ date order, skipping the empty.
 
 ## Pagination
 
-Six list-returning endpoints are server-side paginated: Universities,
+Seven list-returning endpoints are server-side paginated: Universities,
 Instructors, an instructor's Activities, an instructor's Deliverables, a
-university's Audit Log, and a university's workload Reports (paginates
+university's Audit Log, a university's workload Reports (paginates
 `report.rows`; `report.totals` is always computed over the whole university
-regardless of which page is visible).
+regardless of which page is visible), and the manager/admin Worklog roster.
+
+> **The Worklog roster changed shape.** `GET /api/manager/worklog` used to
+> return the entire authorised roster in one response. It now returns **page one
+> by default** — 50 people, with `page`, `limit`, `total`, `hasMore` beside the
+> `instructors` array as usual.
+>
+> An administrator's authorised roster is the whole network. A month for twelve
+> hundred people was an 11.9 MB response carrying every person's every filed day
+> and every remark they wrote, to draw a table of fifty rows; page one of the
+> same request is 499 KB. Both figures are measured, on a 1,200-instructor
+> fixture.
+>
+> **A client that needs every matching row must ask for it: `all=1`.** That is
+> the supported full-result mode. It is subject to exactly the same
+> authorisation, the same search and filters, and the same 62-day range cap as
+> the paginated form — it removes the page, and nothing else. The export path
+> and the manager dashboard both use it.
+>
+> Every consumer inside this repository was updated. No consumer outside it
+> could be found — no API spec, no `curl` example naming this route, no script,
+> no integration — but that is "none found", not "none exists". A client that
+> reads `instructors` and ignores `total` and `hasMore` will silently see fifty
+> people where it used to see twelve hundred.
 
 The shape is additive on purpose: every route keeps its existing top-level
 array key (`universities`, `instructors`, ...) and adds `page`, `limit`,

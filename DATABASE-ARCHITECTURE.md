@@ -279,13 +279,21 @@ The admin query was a sequential scan at *100* universities. No index fixes a
 full-platform aggregate, so the read path changes rather than the index set.
 
 ```
-ActivityLog (source of truth)
+WorklogEntry (source of truth)
    ↓ rollupUniversityDaily()  ← calls the SAME analytics engine as the dashboards
 InstructorDailyMetric · InstructorWeeklyMetric · UniversityDailyMetric
    ↓
 admin overview · instructor metrics
-   ↓ drill-down goes back to ActivityLog
+   ↓ drill-down goes back to WorklogEntry
 ```
+
+> **Correction.** This diagram named `ActivityLog` as the source of truth, and
+> that has not been true since the worklog became one row per instructor per
+> day. `ActivityLog` is mapped to `ActivityLog_deprecated`, nothing writes it,
+> and the raw record is `WorklogEntry`. Sections above that describe
+> `ActivityLog`'s columns, indexes and history are kept as written: they are an
+> accurate account of a table that still exists and still holds its historical
+> rows.
 
 **The rollup does not reimplement the workload maths.** It calls
 `computeAnalytics`, so a summary row cannot disagree with a drill-down into the
