@@ -1,20 +1,26 @@
 "use client";
 
 /**
- * An instructor's planned day, against what they actually recorded.
+ * An instructor's planned day.
  *
- * The endpoint returns both `slots` (planned) and `logged` (recorded) for the
- * same date, so this page shows them side by side without joining anything in
- * the browser. Planned-versus-actual is the whole point of the view: a slot
- * with nothing recorded against it is the thing worth noticing.
+ * ── Planned only, deliberately ────────────────────────────────────────────
+ * This showed planned against recorded, side by side, and marked every slot
+ * with nothing logged against it. The recorded half came from `ActivityLog`,
+ * which nothing has written since the worklog became one row per instructor per
+ * day — so the list was permanently empty and the marking accused every slot,
+ * on every day, of being unmet.
+ *
+ * Planned-versus-actual cannot be rebuilt from what is collected now: a
+ * day-level worklog has no clock range and cannot say which slot it belongs to.
+ * Rather than infer a pairing nobody recorded, the view answers the question it
+ * still has an authoritative source for — what was PLANNED. What was recorded
+ * is on the worklog screens, from `WorklogEntry`.
  */
 
 import { useCallback, useState } from "react";
 import {
   Alert,
-  Badge,
   Card,
-  CardHeader,
   CardList,
   CardListItem,
   EmptyState,
@@ -36,17 +42,10 @@ type Slot = {
   endTime: string;
   location: string | null;
   status: string;
-  activityType: { code: string; label: string };
+  /* No `activityType`. The relation was dropped with the taxonomy and the route
+     does not select it — this type still declared it, and the row below still
+     read `.label` off it, so a single planned slot threw at render. */
   course: { code: string; title: string } | null;
-};
-
-type Logged = {
-  id: string;
-  startTime: string;
-  endTime: string;
-  status: string;
-  scheduleSlotId: string | null;
-  activityType: { code: string; label: string };
 };
 
 type Schedule = {
@@ -57,7 +56,6 @@ type Schedule = {
   opening: { startLocal: string; endLocal: string } | null;
   closing: { startLocal: string; endLocal: string } | null;
   slots: Slot[];
-  logged: Logged[];
 };
 
 export default function InstructorSchedulePage() {
@@ -110,9 +108,6 @@ export default function InstructorSchedulePage() {
     );
   }
   if (!data) return null;
-
-  /** A planned slot with no activity referencing it. Presentation only. */
-  const loggedSlotIds = new Set(data.logged.map((l) => l.scheduleSlotId).filter(Boolean));
 
   return (
     <div className="space-y-8">
@@ -169,15 +164,19 @@ export default function InstructorSchedulePage() {
               {data.slots.map((s) => (
                 <CardListItem
                   key={s.id}
+                  /* The course the slot is for, which is what the record
+                     actually names it by. It used to lead with the activity
+                     type's label — a relation the taxonomy migration removed —
+                     and reading `.label` off it threw on any day with a slot. */
                   title={
-                    <>
-                      {s.activityType.label}
-                      {s.course ? (
-                        <span className="ml-2 font-normal text-muted">
-                          {s.course.code} · {s.course.title}
-                        </span>
-                      ) : null}
-                    </>
+                    s.course ? (
+                      <>
+                        {s.course.title}
+                        <span className="ml-2 font-normal text-muted">{s.course.code}</span>
+                      </>
+                    ) : (
+                      "Scheduled slot"
+                    )
                   }
                   subtitle={
                     <span className="tabular">
@@ -185,14 +184,13 @@ export default function InstructorSchedulePage() {
                       {s.location ? ` · ${s.location}` : ""}
                     </span>
                   }
-                  trailing={
-                    <div className="flex items-center gap-2">
-                      {!loggedSlotIds.has(s.id) ? (
-                        <Badge tone="warning">Nothing recorded</Badge>
-                      ) : null}
-                      <StatusPill status={s.status} />
-                    </div>
-                  }
+                  /* The slot's own planned status, and nothing about whether
+                     it was met. A "Nothing recorded" badge used to sit here and
+                     was drawn on every slot on every day — it read an array
+                     that has been permanently empty since the worklog stopped
+                     being clock-ranged, and so accused people of missing work
+                     they had filed. */
+                  trailing={<StatusPill status={s.status} />}
                 />
               ))}
             </CardList>
@@ -200,37 +198,6 @@ export default function InstructorSchedulePage() {
         </Card>
       </Section>
 
-      <Section title="Recorded" description="What you actually logged on this date.">
-        <Card>
-          <CardHeader title="Recorded activity" />
-          {data.logged.length === 0 ? (
-            <EmptyState
-              title="No activity recorded for this date"
-              description="This shows as missing data rather than as zero hours worked."
-            />
-          ) : (
-            <CardList>
-              {data.logged.map((l) => (
-                <CardListItem
-                  key={l.id}
-                  title={l.activityType.label}
-                  subtitle={
-                    <span className="tabular">
-                      {formatTimeRange(l.startTime, l.endTime, data.timezone)}
-                    </span>
-                  }
-                  trailing={
-                    <div className="flex items-center gap-2">
-                      {l.scheduleSlotId ? <Badge tone="info">Against a slot</Badge> : null}
-                      <StatusPill status={l.status} />
-                    </div>
-                  }
-                />
-              ))}
-            </CardList>
-          )}
-        </Card>
-      </Section>
     </div>
   );
 }

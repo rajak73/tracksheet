@@ -23,7 +23,7 @@ import {
   THead,
 } from "@/app/_components/ui";
 import { apiGet, useLoad } from "@/app/_lib/api";
-import { formatDate, formatTimeRange } from "@/app/_lib/format";
+import { formatDate, formatMinutes } from "@/app/_lib/format";
 
 type Day = {
   date: string;
@@ -36,13 +36,23 @@ type Day = {
   openingLogged: boolean;
   closingLogged: boolean;
 };
+/**
+ * One recorded DAY, as `/api/instructors/:id/activities` now returns it.
+ *
+ * It used to be one clock-ranged activity carrying an `activityType` — a
+ * relation the taxonomy migration dropped, from a table the application stopped
+ * writing. The panel below therefore drew a label that no longer existed, over
+ * a list that was always empty. Both are fixed together, because neither is
+ * fixable alone.
+ */
 type Activity = {
   id: string;
-  startTime: string;
-  endTime: string;
+  logDate: string;
+  deliverable: string;
+  deliverableQuantity: string | null;
+  workingMinutes: number;
   status: string;
   remarks: string | null;
-  activityType: { code: string; label: string };
 };
 
 export default function AdminInstructorDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -145,8 +155,12 @@ export default function AdminInstructorDetailPage({ params }: { params: Promise<
                     <TD align="right">{d.capacityHours}</TD>
                     <TD align="right">{d.productiveHours}</TD>
                     <TD align="right">
+                      {/* The product's own word for a null measurement, and the
+                          one `StatTile` prints — "we measured zero" and "there
+                          was nothing to measure" are different answers, and the
+                          second is not a warning. */}
                       {d.unutilizedHours === null ? (
-                        <span className="text-warning">No data</span>
+                        <span className="text-subtle">Not measurable</span>
                       ) : (
                         d.unutilizedHours
                       )}
@@ -179,10 +193,13 @@ export default function AdminInstructorDetailPage({ params }: { params: Promise<
               {activities.map((a) => (
                 <CardListItem
                   key={a.id}
-                  title={a.activityType.label}
+                  /* What the instructor wrote, verbatim — the record itself,
+                     never a classification of it. */
+                  title={a.deliverable || "\u2014"}
                   subtitle={
                     <span className="tabular">
-                      {formatTimeRange(a.startTime, a.endTime, "UTC")}
+                      {formatMinutes(a.workingMinutes)}
+                      {a.deliverableQuantity ? ` · ${a.deliverableQuantity}` : ""}
                       {a.remarks ? ` · ${a.remarks}` : ""}
                     </span>
                   }

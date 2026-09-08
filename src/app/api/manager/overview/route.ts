@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/server/db";
+import { toDateOnly } from "@/server/time/workday";
 import { withAuth } from "@/server/http/route";
 import { ApiError } from "@/server/http/errors";
 import { instructorWhere, narrowManager } from "@/server/auth/scope";
@@ -173,9 +174,21 @@ export const GET = withAuth(async ({ scope, req }) => {
   const missing = todayRows.filter((r) => r.working && r.hours <= 0).length;
   const expected = todayRows.filter((r) => r.working).length;
 
-  const activities = await prisma.activityLog.count({
+  /* ── Days recorded today, across the roster this manager answers for ────
+   * `WorklogEntry`, which is where the submit route writes. This counted
+   * `activityLog` — a table nothing has written since the worklog became one
+   * row per day — so the figure was permanently zero.
+   *
+   * The granularity changed with the record itself, and the name is now
+   * accurate rather than nostalgic: there is one row per instructor per day, so
+   * this counts DAYS filed today, not clock-ranged entries. There is no longer
+   * any such thing as a second entry on the same day to count.
+   *
+   * The roster filter is untouched: `narrowManager` still pins a manager to
+   * their own people, so who is counted has not moved. */
+  const activities = await prisma.worklogEntry.count({
     where: {
-      workDate: new Date(`${date}T00:00:00.000Z`),
+      logDate: toDateOnly(date),
       instructor: { ...instructorWhere(scope), ...narrowManager(scope, null), user: { isActive: true } },
     },
   });

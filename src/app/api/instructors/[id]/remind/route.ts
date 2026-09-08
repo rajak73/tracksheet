@@ -5,6 +5,7 @@ import { withAuth } from "@/server/http/route";
 import { ApiError } from "@/server/http/errors";
 import { assertCanManageInstructor } from "@/server/auth/scope";
 import { assertValidDate } from "@/server/time/schedule-windows";
+import { toDateOnly } from "@/server/time/workday";
 import { createNotification } from "@/server/notifications/service";
 import { logAudit } from "@/server/audit/logger";
 
@@ -59,10 +60,27 @@ export const POST = withAuth<{ id: string }>(
       throw new ApiError(400, "INSTRUCTOR_INACTIVE", "That instructor's account is deactivated.");
     }
 
-    const already = await prisma.activityLog.count({
+    /* ── Has this day actually been filed? ──────────────────────────────
+     * `WorklogEntry` is the raw worklog: the submit route upserts one row per
+     * instructor per day into it and writes nothing else.
+     *
+     * This counted `activityLog` — `ActivityLog_deprecated` — which the
+     * application stopped writing when the worklog moved to one row per day.
+     * The count was therefore always zero and the guard below never fired, so
+     * a manager could send "your worklog is not in yet" about a day the
+     * instructor had filed. That is the opposite of what this endpoint's own
+     * comment promises, and the nudge lands in the instructor's bell.
+     *
+     * Existence IS the rule, with no status filter: that is exactly how
+     * `readWorklogCoverage` and the roster's filed-days `groupBy` decide a day
+     * was submitted, and a reminder must agree with the coverage figure that
+     * put the missing day on screen in the first place. `toDateOnly` is the
+     * same date normalisation every other dated read here uses, so this
+     * introduces no second interpretation of what a day is. */
+    const already = await prisma.worklogEntry.count({
       where: {
         instructorId: instructor.id,
-        workDate: new Date(`${input.workDate}T00:00:00.000Z`),
+        logDate: toDateOnly(input.workDate),
       },
     });
     if (already > 0) {

@@ -12,7 +12,6 @@
  */
 
 import { prisma } from "@/server/db";
-import { detectExceptions } from "@/server/analytics/exceptions";
 
 export type NotificationInput = {
   userId: string;
@@ -105,16 +104,19 @@ export async function runNotificationSweep(
   from: string,
   to: string,
 ): Promise<{ created: number; suppressed: number }> {
-  /* The analytics pass went with section 3. Nothing left needs a computed
-     figure — the two remaining notifications are about a day nobody filed and
-     a deliverable past its date, both read straight from rows. */
-  const [university, exceptions] = await Promise.all([
-    prisma.university.findUnique({
-      where: { id: universityId },
-      select: { primaryManager: { select: { userId: true } } },
-    }),
-    detectExceptions({ universityId, from, to }),
-  ]);
+  /* One notification is produced here, and it is about a deliverable past its
+     date — read straight from rows.
+
+     The comment above this used to claim a second, "about a day nobody filed".
+     It did not exist: the loop that would have sent it matched only
+     LATE_OPENING and MISSED_CLOSING, and the exception engine stopped producing
+     either when the two activity types they were about were dropped. So every
+     notification run paid for a university-wide exception scan to feed a filter
+     that could never match. See the removed section below. */
+  const university = await prisma.university.findUnique({
+    where: { id: universityId },
+    select: { primaryManager: { select: { userId: true } } },
+  });
 
   const managerUserId = university?.primaryManager?.userId ?? null;
 
@@ -162,20 +164,29 @@ export async function runNotificationSweep(
     }
   }
 
-  // ── 2. Missing opening / closing ─────────────────────────────────────────
-  for (const flag of exceptions.exceptions) {
-    if (flag.type !== "MISSED_CLOSING" && flag.type !== "LATE_OPENING") continue;
-    const userId = userIdFor.get(flag.instructorId);
-    if (!userId) continue;
-    await emit({
-      userId,
-      universityId,
-      type: flag.type,
-      title: flag.type === "MISSED_CLOSING" ? "Daily closing not recorded" : "Daily opening was late",
-      message: `${flag.date}: ${flag.detail}`,
-      dedupeKey: `${flag.type}:${flag.instructorId}:${flag.date}`,
-    });
-  }
+  /* ── Section 2, "Missing opening / closing", is gone ────────────────────
+   *
+   * It looped every exception flag and emitted one for MISSED_CLOSING or
+   * LATE_OPENING. Neither has been produced since the activity types they were
+   * about were dropped — the detector for them was removed and the two names
+   * survived only in a type union — so the loop matched nothing on every run,
+   * while the `detectExceptions` call feeding it scanned every instructor and
+   * every date in the window.
+   *
+   * The whole exception engine went with it. Every one of its detectors was a
+   * statement about a clock range or an `ActivityLog` status: overlapping
+   * intervals, an interval outside the configured window, one longer than the
+   * working day, the same interval twice, an entry marked MISSED. A worklog is
+   * now one row per day with a total in minutes and no clock at all, so none of
+   * those facts is collected and no detector could be repointed without
+   * inventing a rule nobody asked for.
+   *
+   * Its one question with a live answer — "which expected days have no worklog"
+   * — is `readWorklogCoverage`'s, and has been for some time: it is what the
+   * roster's Missing Days, the coverage tallies, the Missing Worklog panel and
+   * the reminder guard all read, and it understands working weeks, holidays,
+   * approved leave, start dates and exits. Rebuilding it here would have been
+   * a second answer to a question that already has one. */
 
   /* Section 3, "Unusual workload", is gone.
    *

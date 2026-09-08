@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/server/db";
 import { withAuth } from "@/server/http/route";
 import { toDateOnly } from "@/server/time/workday";
-import { DID_NOT_HAPPEN } from "@/domain/working-hours";
 
 /**
  * Everything the admin dashboard prints, in one response.
@@ -65,7 +64,6 @@ export const GET = withAuth(
 
     const thisMonth = monthBounds(date);
     const lastMonth = monthBounds(previousMonthOf(date));
-    const notHappened = [...DID_NOT_HAPPEN];
 
     type DayCount = { workDate: Date; people: bigint };
     type Person = {
@@ -85,31 +83,55 @@ export const GET = withAuth(
     };
     type Hours = { hours: number | null };
 
-    const [employees, instructors, byDay, byDayLast, people, recent, monthHours, lastHours] =
+    const [
+      employees,
+      instructors,
+      managers,
+      universities,
+      byDay,
+      byDayLast,
+      people,
+      recent,
+      monthHours,
+      lastHours,
+    ] =
       await Promise.all([
         // Everybody with an account that still works, both roles.
         prisma.user.count({ where: { isActive: true, role: { in: ["MANAGER", "INSTRUCTOR"] } } }),
         prisma.instructor.count({ where: { user: { isActive: true } } }),
 
+        /* ── Two counts, counted in the database ─────────────────────────
+         * The dashboard's reference carries a Managers tile and a Universities
+         * tile. These are the figures behind them.
+         *
+         * `count`, not a list: fetching every manager and every university into
+         * the browser to call `.length` on them is two large responses to
+         * produce two integers, and it is what this pair exists to avoid. They
+         * join the same `Promise.all` the other eight run in, so they add no
+         * round trip to the request either.
+         *
+         * Active managers only, matching the `employees` count above and the
+         * Managers page's own default. Universities have no active flag. */
+        prisma.manager.count({ where: { user: { isActive: true } } }),
+        prisma.university.count(),
+
         /* People per day, not entries per day. The curve is "how much of the
          * roster filed", so somebody who wrote four lines is one. */
         prisma.$queryRaw<DayCount[]>`
-        SELECT a."workDate" AS "workDate", COUNT(DISTINCT a."instructorId") AS "people"
-        FROM "ActivityLog_deprecated" a
-        JOIN "Instructor" i ON i.id = a."instructorId"
+        SELECT w."logDate" AS "workDate", COUNT(DISTINCT w."instructorId") AS "people"
+        FROM "WorklogEntry" w
+        JOIN "Instructor" i ON i.id = w."instructorId"
         JOIN "User" u ON u.id = i."userId"
-        WHERE a."workDate" BETWEEN ${toDateOnly(thisMonth.from)}::date AND ${toDateOnly(thisMonth.to)}::date
-          AND a.status::text <> ALL(${notHappened}::text[])
+        WHERE w."logDate" BETWEEN ${toDateOnly(thisMonth.from)}::date AND ${toDateOnly(thisMonth.to)}::date
           AND u."isActive" = true
         GROUP BY 1
       `,
         prisma.$queryRaw<DayCount[]>`
-        SELECT a."workDate" AS "workDate", COUNT(DISTINCT a."instructorId") AS "people"
-        FROM "ActivityLog_deprecated" a
-        JOIN "Instructor" i ON i.id = a."instructorId"
+        SELECT w."logDate" AS "workDate", COUNT(DISTINCT w."instructorId") AS "people"
+        FROM "WorklogEntry" w
+        JOIN "Instructor" i ON i.id = w."instructorId"
         JOIN "User" u ON u.id = i."userId"
-        WHERE a."workDate" BETWEEN ${toDateOnly(lastMonth.from)}::date AND ${toDateOnly(lastMonth.to)}::date
-          AND a.status::text <> ALL(${notHappened}::text[])
+        WHERE w."logDate" BETWEEN ${toDateOnly(lastMonth.from)}::date AND ${toDateOnly(lastMonth.to)}::date
           AND u."isActive" = true
         GROUP BY 1
       `,
@@ -123,13 +145,12 @@ export const GET = withAuth(
                u.name              AS "name",
                i."employeeCode"    AS "employeeCode",
                un.name             AS "universityName",
-               MAX(a."workDate")   AS "lastRecordedOn"
+               MAX(w."logDate")    AS "lastRecordedOn"
         FROM "Instructor" i
         JOIN "User" u ON u.id = i."userId"
         JOIN "University" un ON un.id = i."universityId"
-        LEFT JOIN "ActivityLog_deprecated" a
-               ON a."instructorId" = i.id
-              AND a.status::text <> ALL(${notHappened}::text[])
+        LEFT JOIN "WorklogEntry" w
+               ON w."instructorId" = i.id
         WHERE u."isActive" = true
           AND un."deletedAt" IS NULL
         GROUP BY i.id, u.name, i."employeeCode", un.name
@@ -139,40 +160,41 @@ export const GET = withAuth(
          * not the day they describe: this panel is "what just happened", and a
          * backdated entry filed this morning is news this morning. */
         prisma.$queryRaw<Recent[]>`
-        SELECT a.id               AS "id",
+        SELECT w.id               AS "id",
                u.name             AS "name",
                i."employeeCode"   AS "employeeCode",
-               a."createdAt"      AS "createdAt",
-               a."workDate"       AS "workDate",
+               w."createdAt"      AS "createdAt",
+               w."logDate"        AS "workDate",
                /* The label used to be the deliverable's, falling back to the
                   activity type's. Both tables are gone; the recent-activity
                   strip names the day rather than classifying it. */
                'Recorded work'    AS "label"
-        FROM "ActivityLog_deprecated" a
-        JOIN "Instructor" i ON i.id = a."instructorId"
+        FROM "WorklogEntry" w
+        JOIN "Instructor" i ON i.id = w."instructorId"
         JOIN "User" u ON u.id = i."userId"
         WHERE u."isActive" = true
-          AND a.status::text <> ALL(${notHappened}::text[])
-        ORDER BY a."createdAt" DESC
+        ORDER BY w."createdAt" DESC
         LIMIT 8
       `,
 
+        /* ── Hours, from the minutes the instructor stated ────────────────
+         * `workingMinutes` is the day's total as the person entered it, which
+         * is the figure every other current surface sums. The old query derived
+         * hours from a clock range this product no longer collects. */
         prisma.$queryRaw<Hours[]>`
-        SELECT SUM(EXTRACT(EPOCH FROM (a."endTime" - a."startTime")) / 3600.0)::float8 AS "hours"
-        FROM "ActivityLog_deprecated" a
-        JOIN "Instructor" i ON i.id = a."instructorId"
+        SELECT (SUM(w."workingMinutes") / 60.0)::float8 AS "hours"
+        FROM "WorklogEntry" w
+        JOIN "Instructor" i ON i.id = w."instructorId"
         JOIN "User" u ON u.id = i."userId"
-        WHERE a."workDate" BETWEEN ${toDateOnly(thisMonth.from)}::date AND ${toDateOnly(thisMonth.to)}::date
-          AND a.status::text <> ALL(${notHappened}::text[])
+        WHERE w."logDate" BETWEEN ${toDateOnly(thisMonth.from)}::date AND ${toDateOnly(thisMonth.to)}::date
           AND u."isActive" = true
       `,
         prisma.$queryRaw<Hours[]>`
-        SELECT SUM(EXTRACT(EPOCH FROM (a."endTime" - a."startTime")) / 3600.0)::float8 AS "hours"
-        FROM "ActivityLog_deprecated" a
-        JOIN "Instructor" i ON i.id = a."instructorId"
+        SELECT (SUM(w."workingMinutes") / 60.0)::float8 AS "hours"
+        FROM "WorklogEntry" w
+        JOIN "Instructor" i ON i.id = w."instructorId"
         JOIN "User" u ON u.id = i."userId"
-        WHERE a."workDate" BETWEEN ${toDateOnly(lastMonth.from)}::date AND ${toDateOnly(lastMonth.to)}::date
-          AND a.status::text <> ALL(${notHappened}::text[])
+        WHERE w."logDate" BETWEEN ${toDateOnly(lastMonth.from)}::date AND ${toDateOnly(lastMonth.to)}::date
           AND u."isActive" = true
       `,
       ]);
@@ -212,6 +234,9 @@ export const GET = withAuth(
       totals: {
         employees,
         instructors,
+        /* Additive. Nothing that already read `totals` is affected. */
+        managers,
+        universities,
         submittedToday,
         // Everyone active who has not filed for this date.
         pendingToday: Math.max(instructors - submittedToday, 0),

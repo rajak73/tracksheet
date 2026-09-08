@@ -56,23 +56,45 @@ export const GET = withAuth<{ id: string }>(async ({ scope, params, req }) => {
   let dateFilter = {};
   if (fromDate || toDate) {
     dateFilter = {
-      workDate: {
+      logDate: {
         ...(fromDate ? { gte: fromDate } : {}),
         ...(toDate ? { lte: toDate } : {}) } };
   }
 
   const where = { instructorId: instructor.id, ...dateFilter };
 
+  /* ── One instructor's recorded days ──────────────────────────────────────
+   * `WorklogEntry`, which is where the submit route puts them: one row per
+   * instructor per day, holding the four fields the form collects.
+   *
+   * This read `activityLog` — `ActivityLog_deprecated` — a table the
+   * application stopped writing when the worklog became one row per day. It
+   * therefore returned an empty list for every instructor and every date, and
+   * the admin screen that calls it showed "No activity recorded" over days that
+   * had been filed. Its caller made the mismatch worse by rendering
+   * `activityType.label`, a relation the taxonomy migration dropped.
+   *
+   * The envelope is unchanged — same keys, same pagination semantics. What
+   * changed is the shape of an item, which had to: a day has no clock range to
+   * report and no activity type to be labelled by. */
   const [activities, total, university] = await Promise.all([
-    prisma.activityLog.findMany({
+    prisma.worklogEntry.findMany({
       where,
-      include: {
-      },
-      orderBy: {
-        startTime: "asc" },
+      orderBy: { logDate: "desc" },
       skip: (page - 1) * limit,
-      take: limit }),
-    prisma.activityLog.count({ where }),
+      take: limit,
+      select: {
+        id: true,
+        logDate: true,
+        deliverable: true,
+        deliverableQuantity: true,
+        workingMinutes: true,
+        remarks: true,
+        status: true,
+        source: true,
+      },
+    }),
+    prisma.worklogEntry.count({ where }),
     prisma.university.findUnique({
       where: { id: instructor.universityId },
       select: { timezone: true } }),
@@ -81,7 +103,19 @@ export const GET = withAuth<{ id: string }>(async ({ scope, params, req }) => {
   // The zone these instants should be DISPLAYED in. Without it, pages fell
   // back to rendering UTC — an instructor typed 10:00 and read back 04:30.
   return NextResponse.json({
-    activities,
+    /* The key is kept so existing callers keep reading the same field; the
+       items inside it are worklog days, in the three boxes they were written
+       in, verbatim. */
+    activities: activities.map((d) => ({
+      id: d.id,
+      logDate: d.logDate.toISOString().slice(0, 10),
+      deliverable: d.deliverable,
+      deliverableQuantity: d.deliverableQuantity,
+      workingMinutes: d.workingMinutes,
+      remarks: d.remarks,
+      status: d.status,
+      source: d.source,
+    })),
     timezone: university?.timezone ?? "UTC",
     page,
     limit,

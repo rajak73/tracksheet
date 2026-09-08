@@ -61,19 +61,25 @@ export const GET = withAuth<{ id: string }>(async ({ params, scope, req }) => {
     },
   });
 
-  // Actual logged activity for the same day, so a UI can show planned against
-  // recorded without a second request or any client-side joining.
-  const logged = await prisma.activityLog.findMany({
-    where: { instructorId: instructor.id, workDate: toDateOnly(date) },
-    orderBy: { startTime: "asc" },
-    select: {
-      id: true,
-      startTime: true,
-      endTime: true,
-      status: true,
-      scheduleSlotId: true,
-    },
-  });
+  /* ── There is no "recorded" half of this endpoint any more ──────────────
+   * It used to return `logged`: the day's `ActivityLog` rows, each with a clock
+   * range and a `scheduleSlotId`, so a caller could show planned against
+   * recorded and mark which slots were met.
+   *
+   * Nothing has written that table since the worklog became one row per
+   * instructor per day, so the array was always empty — and an empty array is
+   * not a neutral answer here. The schedule screen read it as fact and put a
+   * "Nothing recorded" warning on EVERY planned slot, every day, including days
+   * the instructor had filed in full.
+   *
+   * It is removed rather than repointed at `WorklogEntry`, because the pairing
+   * it expressed no longer exists to report: a day-level row has no clock range
+   * and cannot say which slot it belongs to. Deriving one — "the day has hours,
+   * so call every slot met" — would be inventing a claim nobody recorded.
+   *
+   * What was recorded is still readable, from the source that holds it:
+   * `/api/activities` and `/api/instructors/:id/activities` both read
+   * `WorklogEntry`. This endpoint answers what was PLANNED. */
 
   return NextResponse.json({
     date,
@@ -84,7 +90,6 @@ export const GET = withAuth<{ id: string }>(async ({ params, scope, req }) => {
     closing: windows.closing,
     workingHours: windows.workingHours,
     slots,
-    logged,
   });
 });
 
