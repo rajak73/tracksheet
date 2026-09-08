@@ -11,16 +11,17 @@ set -e
 echo "→ prisma migrate deploy"
 npx prisma migrate deploy
 
-# Global reference data: activity types, deliverable types, broad categories.
-# The app cannot function without it — with an empty taxonomy, recording any
-# activity fails with ACTIVITY_TYPE_NOT_FOUND and every report is permanently
-# empty. The script only upserts and deletes nothing, so it is safe on every
-# redeploy rather than only the first.
+# There is no reference-data step any more.
 #
-# This is emphatically NOT `prisma db seed`, which wipes fourteen tables and
-# installs development credentials. That must never run here.
-echo "→ reference data"
-npm run db:reference-data
+# This ran `npm run db:reference-data` to provision the ActivityType /
+# DeliverableType taxonomy. That taxonomy was dropped (migration
+# 20260904150000_drop_activity_taxonomy) and the script went with it — but this
+# line stayed, and because of `set -e` above, `npm run db:reference-data`
+# exiting 1 with "Missing script" meant the container STOPPED HERE and never
+# reached `exec npm run start`. Migrating is now the whole of initialisation.
+#
+# `prisma db seed` must still never run here: it wipes fourteen tables and
+# installs development credentials.
 
 echo "→ next start"
 exec npm run start

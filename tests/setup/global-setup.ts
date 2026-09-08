@@ -1,8 +1,8 @@
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { config as loadEnv } from "dotenv";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { sweepFixtures } from "./fixture-sweep";
 import { RUN_ID_FILE, newRunId } from "../helpers/fixtures";
 
@@ -41,6 +41,81 @@ function portInUse(port: number): Promise<boolean> {
     probe.once("listening", () => probe.close(() => resolve(false)));
     probe.listen(port, "127.0.0.1");
   });
+}
+
+/**
+ * The dev lock Next writes, and whether anything still owns it.
+ *
+ * ── The failure this exists for ───────────────────────────────────────────
+ * `next dev` records `{pid, port, hostname, appUrl, startedAt}` in
+ * `.next/dev/lock` and refuses to start a second server for the same directory
+ * while it is there. A run that is KILLED — which is how a run ends whenever
+ * somebody frees the port — leaves the file behind, and the next run's server
+ * then exits 0 having printed its refusal on stdout, which this harness
+ * discards. The suite reported "the test server exited before it was ready
+ * (exit code 0). It printed nothing on stderr", which is true and useless.
+ *
+ * ── Why the pid, and only the pid, decides ────────────────────────────────
+ * A lock whose process is gone is provably an artifact and is removed. A lock
+ * whose process is alive belongs to somebody — very possibly a developer's own
+ * `npm run dev` — and is never touched, never killed, and never worked around.
+ * That case is reported instead, because it is a thing a person has to decide
+ * about, not a thing a test harness may decide for them.
+ *
+ * Only the lock FILE is ever removed. Nothing here deletes `.next`, and nothing
+ * here signals a process.
+ */
+type DevLock = { pid?: number; port?: number; appUrl?: string; startedAt?: number };
+
+const DEV_LOCK = join(process.cwd(), ".next", "dev", "lock");
+
+function readDevLock(): DevLock | null {
+  try {
+    return JSON.parse(readFileSync(DEV_LOCK, "utf8")) as DevLock;
+  } catch {
+    return null; // Absent, or unreadable — either way there is nothing to act on.
+  }
+}
+
+/** Is this pid a live process? EPERM means alive and not ours, which still counts. */
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Clears a lock left by a dead process, or explains why it cannot.
+ *
+ * Returns nothing and throws nothing on the ordinary paths: an absent lock and
+ * a removed stale lock are both simply "carry on".
+ */
+function resolveStaleDevLock(): void {
+  const lock = readDevLock();
+  if (!lock?.pid) return;
+
+  if (!processAlive(lock.pid)) {
+    rmSync(DEV_LOCK, { force: true });
+    console.log(
+      `[test] cleared a stale dev lock left by pid ${lock.pid}` +
+        (lock.port ? ` on port ${lock.port}` : ""),
+    );
+    return;
+  }
+
+  /* Alive, so it is somebody's server. Refused loudly rather than worked
+     around: starting a second one is what Next itself will not do, and killing
+     the first is not this harness's decision to make. */
+  throw new Error(
+    `A Next dev server is already running for this directory ` +
+      `(pid ${lock.pid}${lock.port ? `, port ${lock.port}` : ""}).\n` +
+      `Next refuses a second dev server per directory, so the suite cannot ` +
+      `start its own.\n` +
+      `Stop it first — for example:  kill ${lock.pid}`,
+  );
 }
 
 async function waitForServer(url: string, timeoutMs = 180_000) {
@@ -113,6 +188,10 @@ export async function setup() {
     );
   }
 
+  /* A lock from a killed run would make the spawn below exit 0 with its
+     refusal on stdout, which is discarded — see `resolveStaleDevLock`. */
+  resolveStaleDevLock();
+
   console.log(`[test] starting Next.js on ${BASE_URL}…`);
   server = spawn("npx", ["next", "dev", "--port", String(PORT), "--hostname", "127.0.0.1"], {
     // Explicit DATABASE_URL takes precedence over the .env file Next would load,
@@ -137,6 +216,26 @@ export async function setup() {
       // ai-assistant, bulk-import-pdf), and the real provider is verified
       // separately — see `npm run ai:sample`.
       GEMINI_API_KEY: "",
+      /* ── The other provider, blocked the same way ────────────────────────
+       * Granite became the default summariser after this block was written, and
+       * its credential was still reaching the server under test: `next dev`
+       * loads `.env` from disk, so every Stage A and Stage B call the suite
+       * provoked was a real, billed request to Cloudflare — slow, rate-limited,
+       * and dependent on a third party being up, which is the exact reason
+       * GEMINI_API_KEY is emptied above.
+       *
+       * Emptied rather than pointed at a stub: `graniteStructured` checks for
+       * the credential before it builds a request, so an empty value fails
+       * fast, locally, with no socket opened. A test that reaches the provider
+       * now fails loudly instead of quietly costing money. */
+      CLOUDFLARE_API_TOKEN: "",
+      CLOUDFLARE_ACCOUNT_ID: "",
+      /* The insight reconciler is a background timer, like the rollup above.
+       * Left on, it wakes twenty seconds into the run and starts repairing the
+       * seeded database underneath whatever the tests are asserting — and every
+       * repair is a provider call. The function it calls is exercised directly
+       * by the reconciler tests instead. */
+      DISABLE_INSIGHT_RECONCILER: "1",
       // Every test logs in from 127.0.0.1, so the shared per-IP ceiling has to
       // be raised or the suite throttles itself. The per-account limit stays
       // low enough that one test can trip it with a throwaway address, so the
@@ -196,15 +295,55 @@ export async function setup() {
   });
 
   await waitForServer(BASE_URL);
+
+  /* Readiness proves SOMETHING answered on the port; this proves it is the
+     process this harness started. `portInUse` already refuses to share the
+     port, so the two together close the "answering a different question" hole
+     that once produced thirty-eight failures against an orphaned server. */
+  const lock = readDevLock();
+  if (lock?.pid && server?.pid && lock.pid !== server.pid) {
+    /* Next spawns the server under a wrapper, so the pid in the lock is a
+       descendant rather than the one spawned here. A MISMATCHED PORT is the
+       thing that would be wrong. */
+    if (lock.port && lock.port !== PORT) {
+      throw new Error(
+        `The dev server that came up is serving port ${lock.port}, not ${PORT}. ` +
+          `The suite would be testing a server it did not start.`,
+      );
+    }
+  }
+
   console.log("[test] server ready");
 }
 
 export async function teardown() {
   if (server?.pid) {
     try {
+      /* The process GROUP, because `next dev` runs under an npx wrapper and
+         killing only the wrapper orphans the server that holds the port. */
       process.kill(-server.pid, "SIGKILL");
     } catch {
       server.kill("SIGKILL");
     }
   }
+
+  /* Killing the server is exactly the case that strands its lock, so the run
+     that created it clears it. Without this the NEXT run inherits the problem
+     this file now detects — better to detect it and not need to.
+     
+     ── Why the PORT decides here, and the pid decides at startup ───────────
+     A pid check alone loses a race: the lock is written by a descendant of the
+     spawned wrapper, and SIGKILL has not necessarily reaped it by the time this
+     line runs, so `processAlive` can still answer true for a process that is
+     already on its way out. Observed exactly that — a run finished, left a lock
+     naming a dead pid, and the next run had to clear it at startup instead.
+     
+     The port is unambiguous in the other direction: `portInUse` refused to
+     start unless PORT was free, so a lock claiming PORT after this run can only
+     be this run's. A lock naming any other port belongs to somebody else and is
+     left alone, exactly as at startup. */
+  const lock = readDevLock();
+  const ours = lock?.port === PORT;
+  const dead = typeof lock?.pid === "number" && !processAlive(lock.pid);
+  if (lock && (ours || dead)) rmSync(DEV_LOCK, { force: true });
 }

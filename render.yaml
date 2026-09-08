@@ -9,15 +9,39 @@
 #      lease held and skips), but it is wasted work.
 #   2. The login rate limiter counts in memory. Two instances would each keep
 #      their own counters, so an attacker would get roughly 2x the intended
-#      attempt budget.
+#      attempt budget. This deployment is NOT rate-limit safe on more than one
+#      instance, and nothing here should be read as claiming otherwise.
+#   3. The insight reconciler is an in-process timer too, and it has no lease —
+#      deliberately, because the day-level lock and the source-hash check one
+#      level down already make two passes over the same day safe. Two instances
+#      would duplicate discovery, bounded by the batch size, not corrupt a row.
+#   4. AI_MAX_CONCURRENCY is a PER-PROCESS ceiling on outbound provider
+#      requests. Two instances mean two ceilings, so the real limit on what
+#      reaches the provider is the value below multiplied by numInstances.
 #
-# Before raising numInstances, move the rate limiter to Redis. The scheduler is
-# already safe under multiple instances because of the lease.
+# Before raising numInstances: move the rate limiter to shared storage, and
+# divide AI_MAX_CONCURRENCY by the instance count. The rollup scheduler is
+# already safe because of its lease.
 #
-# ── Plan ───────────────────────────────────────────────────────────────────
-# `starter` or above. Render's FREE web services sleep after inactivity, which
-# would stop the rollup timer and clear rate-limit counters on every wake — the
-# exact regression Phase 6.5 exists to prevent. Do not deploy this on free.
+# ── Plan, and why the process must stay alive ──────────────────────────────
+# `starter` or above. Render's FREE web services sleep after inactivity, and
+# both schedulers here are in-process timers started from instrumentation.ts:
+# an instance that sleeps stops the rollup AND stops the insight reconciler,
+# which is the safety net under `after()`. Without it, a day whose insight was
+# lost to a deploy or a crash stays Pending for ever, and Pending is a
+# legitimate state — so the failure is invisible. Rate-limit counters clear on
+# every wake as well. Do not deploy this on free.
+#
+# ── Secrets this service needs ─────────────────────────────────────────────
+# Set in the Render dashboard, never in this file. Every one of them is marked
+# `sync: false` below, which is what keeps the value out of the repository:
+#
+#   CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN   Workers AI, the default provider
+#   GEMINI_API_KEY                                only if SUMMARY_PROVIDER=gemini
+#   SESSION_SECRET, DATABASE_URL                  the usual two
+#
+# Rotating the Cloudflare token is a MANUAL operator action. Nothing in this
+# repository or in any deploy step rotates it. See DEPLOYMENT.md.
 
 services:
   - type: web
@@ -42,16 +66,20 @@ services:
     # survive even a pruned production install.
     buildCommand: npm ci --include=dev && npx prisma generate && npm run build
     # Migrations run on deploy, before the new instance serves traffic, so the
-    # schema is never behind the code that expects it. Reference data follows
-    # immediately, in the same step and in that order: `ActivityType` is global
-    # reference data the app cannot function without — with an empty taxonomy,
-    # logging any activity fails with ACTIVITY_TYPE_NOT_FOUND and every report
-    # is permanently empty. `db:reference-data` only upserts and deletes
-    # nothing, so it is safe on every redeploy, not just the first.
+    # schema is never behind the code that expects it.
+    #
+    # ── The reference-data step is gone, deliberately ──────────────────────
+    # This used to be `... && npm run db:reference-data`, which provisioned the
+    # ActivityType / DeliverableType taxonomy. That taxonomy was dropped
+    # (migration 20260904150000_drop_activity_taxonomy) and the script was
+    # deleted with it — but this line was not updated, so `npm run
+    # db:reference-data` exited 1 with "Missing script" and FAILED THE DEPLOY,
+    # after the irreversible drop migration had already been applied. There is
+    # no reference data to provision any more; migrating is the whole step.
     #
     # This is emphatically NOT `prisma db seed`, which wipes fourteen tables and
     # installs development credentials. The seed must never run here.
-    preDeployCommand: npx prisma migrate deploy && npm run db:reference-data
+    preDeployCommand: npx prisma migrate deploy
     startCommand: npm run start
 
     healthCheckPath: /api/health
@@ -72,6 +100,29 @@ services:
         value: tracksheet_session
       - key: SESSION_TTL_HOURS
         value: "12"
+      # ── The worklog summariser's provider ─────────────────────────────
+      # Stated explicitly rather than left to the code default. The summariser
+      # picks Cloudflare Workers AI unless this is exactly "gemini", and this
+      # blueprint previously declared only GEMINI_API_KEY — so a deploy booted
+      # on the Workers AI path with no account and no token, and every day
+      # extraction failed as failureKind "provider" and was retried by the
+      # reconciler forever without ever being able to succeed.
+      #
+      # There is no automatic fallback between the two, deliberately: a silent
+      # switch would change cost and wording without anyone choosing it.
+      - key: SUMMARY_PROVIDER
+        value: workers-ai
+
+      # Both set in the Render dashboard, never committed. Without them the
+      # summariser cannot run at all — raw worklogs, durations and coverage are
+      # unaffected, but every insight is recorded as a provider failure.
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+
+      # Only needed when SUMMARY_PROVIDER is "gemini". Also used by the PDF
+      # bulk importer, which stays on Gemini regardless of the summariser.
       # Set in the Render dashboard, never committed.
       - key: GEMINI_API_KEY
         sync: false
@@ -94,6 +145,48 @@ services:
         value: "60"
       - key: ROLLUP_WINDOW_DAYS
         value: "3"
+
+      # ── The insight subsystem ─────────────────────────────────────────
+      # These ARE the code defaults; stated here so an operator can see and
+      # tune them without a code deploy.
+      #
+      # AI_MAX_CONCURRENCY is a PER-PROCESS ceiling on outbound provider
+      # requests. With numInstances: 1 it is also the global ceiling; raising
+      # instances multiplies it, which is one more reason the count below is 1.
+      - key: AI_MAX_CONCURRENCY
+        value: "6"
+      - key: WORKERS_AI_TIMEOUT_MS
+        value: "30000"
+
+      # The reconciler is the safety net under the save-time `after()` refresh:
+      # it finds days whose reading is missing, stale, or failed for a transient
+      # reason and asks the same refresh service the save path uses. It is an
+      # in-process timer, so it REQUIRES a long-lived instance — see the plan
+      # note at the top of this file. Leave it enabled in production.
+      - key: INSIGHT_RECONCILE_INTERVAL_MINUTES
+        value: "15"
+      - key: INSIGHT_RECONCILE_BATCH
+        value: "25"
+      - key: INSIGHT_RECONCILE_WINDOW_DAYS
+        value: "14"
+      - key: INSIGHT_RETRY_BACKOFF_MINUTES
+        value: "20"
+      # DISABLE_INSIGHT_RECONCILER and DISABLE_AI_INSIGHTS are deliberately NOT
+      # set here. They are emergency stops, set by hand in the dashboard when
+      # the provider is in trouble, and they mean different things:
+      #
+      #   DISABLE_INSIGHT_RECONCILER  stops the periodic scan only; save-time
+      #                               generation continues
+      #   DISABLE_AI_INSIGHTS         stops every model call — both stages, the
+      #                               save-time refresh, the reconciler and the
+      #                               assistant. Worklogs still save, coverage
+      #                               is still exact, stored insights still
+      #                               read. See DEPLOYMENT.md.
+      #
+      # Declaring either here with a falsy value would only invite one to be
+      # flipped by accident.
+
+      # ── Login rate limiting ───────────────────────────────────────────
       # Stated here so the numbers are visible to whoever operates this, not
       # only to whoever reads rate-limit.ts. These ARE the code defaults — the
       # deployment does not depend on them being set, it just says them out

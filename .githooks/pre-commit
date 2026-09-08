@@ -2,19 +2,30 @@
 #
 # Runs before every commit. A failure here stops the commit.
 #
-# ── Why a subset and not all 973 tests ────────────────────────────────────
+# ── Why a subset and not the whole suite ──────────────────────────────────
 # The full suite takes five to eight minutes depending on machine load. A gate
 # that costs that much on every commit is a gate people learn to pass with
 # --no-verify, and a bypassed gate protects nothing. This runs the checks that
-# catch the highest-consequence regressions in about thirty seconds:
+# catch the highest-consequence regressions, in well under a minute:
 #
-#   tsc          the whole repository, in two seconds
+#   tsc          the whole repository
 #   eslint       the files being committed
-#   test:gate    tenant isolation, roster isolation, the Gemini-call rule,
-#                the taxonomy decisions, the report format, the shared row
-#                builder — 130 tests
+#   test:gate    the decisions that must not be undone by accident —
+#                tenant and roster isolation, the write boundary, the rule that
+#                no arithmetic comes from a model, the absence of a category
+#                system in prompts and in responses, one worklog row per
+#                instructor per day, the design tokens, the bulk range limits,
+#                and the AI emergency stop.
 #
 # The full suite is still the standard before deploying. See the README.
+#
+# ── The gate names files, so the gate checks they are there ───────────────
+# `test:gate` is a list of paths handed to vitest, and vitest treats a path that
+# matches nothing as a filter that matched nothing — it does not fail. So when
+# three of the named files were deleted in an earlier phase, the gate went on
+# reporting success while silently running five of the eight things it claimed.
+# A gate that quietly stops checking something is worse than no gate, because
+# the badge still says passed. The check below makes that specific failure loud.
 #
 # ── What this checks is the WORKING TREE, not the index ───────────────────
 # Stated plainly because it matters: if you stage some files and leave others
@@ -79,6 +90,24 @@ if [ -n "$STAGED" ]; then
   # shellcheck disable=SC2086
   npx eslint --max-warnings=0 $STAGED
 fi
+
+# Every file the gate names must exist, or the gate is lying about its coverage.
+echo "pre-commit: checking the gate still names real files…"
+node -e '
+  const gate = require("./package.json").scripts["test:gate"] || "";
+  const named = gate.split(/\s+/).filter((a) => a.startsWith("tests/"));
+  const missing = named.filter((f) => !require("fs").existsSync(f));
+  if (named.length === 0) {
+    console.error("pre-commit: test:gate names no test files at all.");
+    process.exit(1);
+  }
+  if (missing.length) {
+    console.error("pre-commit: test:gate names files that do not exist:");
+    for (const f of missing) console.error("            " + f);
+    console.error("            Update the test:gate script in package.json.");
+    process.exit(1);
+  }
+'
 
 echo "pre-commit: running the gate suite…"
 npm run --silent test:gate
