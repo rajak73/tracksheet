@@ -30,26 +30,28 @@ export const pingNotifications = () => {
 const NOTIFY_POLL_MS = 30_000;
 
 /**
- * Where the panel opens from, and what the unread ring sits against.
+ * Where the panel opens from.
  *
- * `header` is the default: the bell sits at the top-right of a white bar and
- * the panel drops down under it, with a white ring cutting the unread dot out
- * from that white ground. `header-dark` opens the same way — top-right,
- * downward — for a header that is navy rather than white (the instructor
- * shell's bar), so only the ring changes, to match that ground instead.
- * `sidebar-footer` is the desktop home — the bell sits at the BOTTOM of a
- * 240px column, so a panel anchored to its right edge would extend leftward
- * off the screen. It opens upward and to the right instead, over the content,
- * with the same ring `header-dark` uses.
+ * `header` is the default: the bell sits at the top-right of a bar and the
+ * panel drops down under it. `sidebar-footer` is the desktop home — the bell
+ * sits at the BOTTOM of a 240px column, so a panel anchored to its right edge
+ * would extend leftward off the screen. It opens upward and to the right
+ * instead, over the content.
+ *
+ * ── `header-dark` is gone with the dark chrome ────────────────────────────
+ * It existed for a navy top bar, and changed one thing: the ring that cuts the
+ * unread dot out of its background. Every surface this bell now sits on — both
+ * top bars and the sidebar footer — is white, so there is one ring and no
+ * variant to choose between.
  */
-type Placement = "header" | "header-dark" | "sidebar-footer";
+type Placement = "header" | "sidebar-footer";
 
 export function NotificationBell({
   placement = "header",
   className,
 }: {
   placement?: Placement;
-  /** For the trigger, which has to suit a navy sidebar as well as a white bar. */
+  /** For the trigger, when a caller needs to tune it to its own bar. */
   className?: string;
 } = {}) {
   const [items, setItems] = useState<Notification[]>([]);
@@ -121,17 +123,13 @@ export function NotificationBell({
       >
         <span className="relative">
           <IconBell size={20} />
+          {/* The ring cuts the dot out of whatever it sits on, and every
+              surface this bell sits on is now white: both top bars and the
+              sidebar footer. It used to branch, and the branch was WRONG after
+              the rail turned white — an unread dot in the sidebar was ringed in
+              blue against white. */}
           {items.length > 0 ? (
-            <span
-              className={`absolute -right-0.5 -top-0.5 size-2 rounded-full bg-danger ring-2 ${
-                /* The ring cuts the dot out of whatever it sits on. Every
-                   dark surface the bell sits in is `bg-primary` now — both top
-                   bars and the sidebar, which stopped being navy when the rail
-                   was matched to the instructor's chrome — so the only split
-                   left is light header versus the rest. */
-                placement === "header" ? "ring-surface" : "ring-primary"
-              }`}
-            />
+            <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-danger ring-2 ring-surface" />
           ) : null}
         </span>
       </IconButton>
@@ -146,7 +144,7 @@ export function NotificationBell({
           />
           <div
             className={`absolute z-20 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-card border border-line bg-surface shadow-raised ${
-              placement === "sidebar-footer" ? "bottom-full left-0 mb-1" : "right-0 mt-1" // header + header-dark both open downward
+              placement === "sidebar-footer" ? "bottom-full left-0 mb-1" : "right-0 mt-1"
             }`}
           >
             <div className="flex items-center justify-between border-b border-line px-4 py-3">

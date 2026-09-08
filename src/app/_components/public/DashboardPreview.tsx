@@ -97,7 +97,7 @@ function PreviewSidebar({ role }: { role: PreviewRole }) {
 function PreviewShell({ role, children }: { role: PreviewRole; children: ReactNode }) {
   /* ── An instructor has no sidebar ──────────────────────────────────────
    * Admin and manager sit inside `AppShell`, which is a fixed navy rail.
-   * An instructor sits inside `InstructorShell`, which is a full-width BLUE
+   * An instructor sits inside `AppShell`, like every other role — a full-width
    * BAR across the top and no rail at all — a different chrome entirely.
    * Drawing all three with a sidebar showed instructors a screen the product
    * has never had. */

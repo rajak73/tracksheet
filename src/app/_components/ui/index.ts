@@ -25,6 +25,7 @@
  */
 
 export * from "@/app/_components/ui/scaffolding";
+export * from "@/app/_components/ui/page-header";
 export * from "@/app/_components/ui/surfaces";
 export * from "@/app/_components/ui/buttons";
 export * from "@/app/_components/ui/forms";

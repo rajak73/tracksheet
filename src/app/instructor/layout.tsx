@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getPrincipal } from "@/server/auth/session";
 import { prisma } from "@/server/db";
-import { InstructorShell } from "@/app/_components/InstructorShell";
+import { AppShell } from "@/app/_components/AppShell";
 import { TimeZoneProvider } from "@/app/_lib/zone";
 
 /**
@@ -10,10 +10,11 @@ import { TimeZoneProvider } from "@/app/_lib/zone";
  * route guard is never the only thing standing between a role and another's
  * data.
  *
- * The instructor deliberately does NOT get `AppShell`'s sidebar. Admin and
- * manager navigate between many destinations; an instructor works on one page,
- * and a permanent nav listing pages they do not need would take the horizontal
- * room the week grid actually uses. See `InstructorShell`.
+ * Every role shares one shell. The instructor tree used to have its own —
+ * a top bar and no rail, on the reasoning that a person logging an hour of work
+ * should not first choose between eight destinations. That reasoning survives
+ * in the nav itself, which is three items long; what it no longer justifies is
+ * a second chrome, because two shells is two of everything to keep in step.
  */
 export default async function INSTRUCTORLayout({ children }: { children: React.ReactNode }) {
   const principal = await getPrincipal();
@@ -34,9 +35,9 @@ export default async function INSTRUCTORLayout({ children }: { children: React.R
 
   return (
     <TimeZoneProvider timeZone={university?.timezone ?? null}>
-      <InstructorShell userName={principal.name}>
+      <AppShell role="INSTRUCTOR" userName={principal.name}>
         {children}
-      </InstructorShell>
+      </AppShell>
     </TimeZoneProvider>
   );
 }

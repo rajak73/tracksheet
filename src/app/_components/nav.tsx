@@ -14,9 +14,10 @@
 import type { IconProps } from "@/app/_components/icons";
 import {
   IconActivity,
-  IconAnalytics,
   IconOverview,
   IconSettings,
+  IconUniversity,
+  IconUser,
   IconUsers,
 } from "@/app/_components/icons";
 
@@ -59,11 +60,14 @@ const ADMIN_NAV: NavItem[] = [
    * moved off. The audit trail itself is untouched — thirty-two server paths
    * still write it and `GET /api/universities/[id]/audit` still serves it. */
   { href: "/admin/dashboard", label: "Dashboard", icon: IconOverview, group: "main" },
-  { href: "/admin/staff", label: "Employees", icon: IconUsers, group: "main" },
-  /* The same sheet the manager reads, scoped to the whole network by the
-     server rather than by a second page — see `WorklogScreen`. Day, Week and
-     Month all work here as they do there. */
+  /* The same sheet the manager reads, scoped to the whole network by the server
+     rather than by a second page — see `WorklogScreen`. Day, Week and Month all
+     work here as they do there. */
   { href: "/admin/worklog", label: "Worklog", icon: IconActivity, group: "main" },
+  { href: "/admin/instructors", label: "Instructors", icon: IconUsers, group: "main" },
+  { href: "/admin/managers", label: "Managers", icon: IconUser, group: "main" },
+  { href: "/admin/universities", label: "Universities", icon: IconUniversity, group: "main" },
+  { href: "/admin/staff", label: "Employees", icon: IconUsers, group: "admin" },
   { href: "/admin/settings", label: "Settings", icon: IconSettings, group: "admin" },
 ];
 
@@ -91,22 +95,24 @@ const MANAGER_NAV: NavItem[] = [
   // password, sign out) live in the identity menu at the foot of the sidebar,
   // which is where the reference design puts them too.
   { href: "/manager/dashboard", label: "Dashboard", icon: IconOverview, group: "main" },
-  { href: "/manager/worklog", label: "Worklog", icon: IconActivity, group: "main" },
+  { href: "/manager/worklog", label: "Team Worklogs", icon: IconActivity, group: "main" },
+  { href: "/manager/instructors", label: "Instructors", icon: IconUsers, group: "main" },
 ];
 
 const INSTRUCTOR_NAV: NavItem[] = [
-  // Four items. An instructor's day is: where do I stand, log what I did, how
-  // am I doing, and my own details. Schedule, Learning, Deliverables, Report
-  // and Analytics all still exist and still work — they are reached from the
-  // dashboard and the tracker, in context — but a person logging an hour of
-  // work should not have to choose between eight destinations first.
-  /* The instructor's home. It replaced the dashboard rather than sitting beside
-   * it — two screens showing one person their own day is one screen too many,
-   * and /instructor/dashboard now redirects here. */
-  { href: "/instructor/worklog", label: "Work Log", icon: IconOverview, group: "main" },
-  
-  { href: "/instructor/performance", label: "My Performance", icon: IconAnalytics, group: "main" },
-  { href: "/instructor/settings", label: "Settings", icon: IconSettings, group: "admin" },
+  /* Three items. An instructor's product is: where do I stand, what did I do,
+     and my own details.
+     
+     The instructor used to have no rail at all — a top bar and one screen, on
+     the reasoning that a person logging an hour of work should not first choose
+     between eight destinations. The rail is back because every role now shares
+     one shell, and it is kept to three items for the same reason the old
+     decision was made. Schedule, Deliverables, Report, Analytics and
+     Performance all still exist and still work; they are reached from the
+     dashboard and in context, as they were. */
+  { href: "/instructor/dashboard", label: "Dashboard", icon: IconOverview, group: "main" },
+  { href: "/instructor/worklog", label: "My Worklog", icon: IconActivity, group: "main" },
+  { href: "/instructor/profile", label: "Profile", icon: IconUser, group: "main" },
 ];
 
 export const NAV_BY_ROLE: Record<Role, NavItem[]> = {

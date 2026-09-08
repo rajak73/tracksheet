@@ -176,17 +176,24 @@
   --app-shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.05);
   --app-shadow: 0 2px 6px -1px rgb(15 23 42 / 0.08), 0 1px 2px -1px rgb(15 23 42 / 0.05);
 
-  /* The sidebar is a fixed Navy surface — a brand anchor, not a workspace
-     surface, so it does not participate in light/dark switching. The active
-     item is a SOLID blue pill against the navy: at that contrast a
-     translucent wash reads as a smudge rather than a selection. */
-  --app-sidebar-bg: #123456;
-  --app-sidebar-text: #ffffff;
-  --app-sidebar-text-muted: #94a3b8;
-  --app-sidebar-border: rgb(255 255 255 / 0.08);
-  --app-sidebar-hover-bg: rgb(255 255 255 / 0.06);
-  --app-sidebar-active-bg: #1467e8;
-  --app-sidebar-active-accent: #4d8ff0;
+  /* ── The sidebar is a light rail, not a dark anchor ──────────────────────
+     It was a navy surface, which made the product read as a dark dashboard
+     with a light document pinned to it — two visual worlds meeting at a hard
+     vertical edge. The rail is now the same family as the canvas it sits
+     beside: white, separated by a hairline rather than by a colour change,
+     with the blue spent on the ONE item that is selected.
+
+     Contrast moves accordingly. On navy, the active item had to invert to a
+     white pill to be seen; on white, a soft blue wash plus blue text is the
+     stronger signal and the quieter one, and the accent below draws the short
+     indicator bar at the item's leading edge. */
+  --app-sidebar-bg: #ffffff;
+  --app-sidebar-text: #162238;
+  --app-sidebar-text-muted: #64748b;
+  --app-sidebar-border: #e8eef7;
+  --app-sidebar-hover-bg: #f1f5f9;
+  --app-sidebar-active-bg: #eff6ff;
+  --app-sidebar-active-accent: #1467e8;
 
   /* The thirteen categorical hues are gone with the palette they coloured.
 

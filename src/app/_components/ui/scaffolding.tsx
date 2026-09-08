@@ -12,57 +12,6 @@ import {
 
 /* ── Page scaffolding ──────────────────────────────────────────────────── */
 
-export function PageHeader({
-  title,
-  description,
-  actions,
-  breadcrumb,
-}: {
-  title: string;
-  description?: ReactNode;
-  actions?: ReactNode;
-  breadcrumb?: ReactNode;
-}) {
-  return (
-    <header className="mb-3">
-      {/* The breadcrumb sits INSIDE the left column rather than in a band above
-          the whole row, so `items-start` aligns the actions with the very top
-          of the header instead of with the title underneath it. A page whose
-          actions are figures rather than buttons — see the manager detail
-          page — wants them level with the first line, not indented a
-          breadcrumb's height down the page. With no breadcrumb the two are the
-          same thing, which is every other caller. */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          {breadcrumb ? <div className="mb-2 text-[13px] text-muted">{breadcrumb}</div> : null}
-          {/* Sans, not the display serif. The serif is reserved for the
-              NIAT wordmark alone — a serif page title inside a data
-              dashboard reads editorial rather than operational, and left the
-              login screen mixing a sans headline with a serif one. */}
-          <h1 className="text-lg font-semibold tracking-tight text-content sm:text-xl">
-            {title}
-          </h1>
-          {description ? (
-            <p className="mt-0.5 max-w-2xl text-xs text-muted">{description}</p>
-          ) : null}
-        </div>
-        {actions ? (
-          // `min-w-0` overrides the flex default of `min-width: auto`, which
-          // otherwise refuses to shrink this block below its CONTENT's natural
-          // width (e.g. two university/action pickers side by side) — without
-          // it, wide actions content overflows the viewport horizontally on a
-          // narrow screen instead of the `flex-wrap` below actually engaging.
-          // Shrinking is only disabled again from `sm:` up, where there is
-          // reliably enough room to share the row with the title unsquished.
-          <div className="flex min-w-0 w-full shrink flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
-            {actions}
-          </div>
-        ) : null}
-      </div>
-    </header>
-  );
-}
-
 /**
  * Deep navigation only. A top-level page gets no breadcrumb, because
  * "Instructors" above a page titled "Instructors" is noise (§45).

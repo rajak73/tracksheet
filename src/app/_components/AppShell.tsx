@@ -14,14 +14,14 @@
 
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { NAV_BY_ROLE, ROLE_LABEL, type NavItem, type Role } from "@/app/_components/nav";
+import { PageHeadingSlot, type PageHeading } from "@/app/_components/page-heading";
 import { IconButton } from "@/app/_components/ui";
 import { ConfirmDialog, ToastProvider } from "@/app/_components/interactive";
 import { NotificationBell } from "@/app/_components/NotificationBell";
-import { useHoverMenu } from "@/app/_components/use-hover-menu";
 import {
   AccountDialog,
   Avatar,
@@ -33,11 +33,45 @@ import {
   IconClose,
   IconLock,
   IconMenu,
+  IconOverview,
   IconSettings,
   IconSignOut,
 } from "@/app/_components/icons";
 
 const GROUP_ORDER: NavItem["group"][] = ["main", "intelligence", "admin"];
+
+/**
+ * What the top bar says before the page has told it.
+ *
+ * ── Why a fallback exists at all ──────────────────────────────────────────
+ * `PageHeader` publishes from an effect, and effects do not run while the page
+ * is being rendered on the server. Without this the bar would ship empty and
+ * fill in after hydration — the page title visibly arriving a beat late on
+ * every navigation.
+ *
+ * So the path names the page for the first paint, and whatever `PageHeader`
+ * publishes replaces it. Anything not listed falls back to the nav item's own
+ * label, which is right for every screen reached from the rail; only pages with
+ * a title the route cannot know — one instructor's name, one university's —
+ * need the published value, and those get it a moment later without a flash of
+ * the wrong words.
+ */
+const TITLE_BY_PATH: Array<[string, string]> = [
+  ["/instructor/dashboard", "Instructor Dashboard"],
+  ["/instructor/worklog", "My Worklog"],
+  ["/instructor/profile", "Profile"],
+  ["/manager/dashboard", "Manager Dashboard"],
+  ["/manager/worklog", "Team Worklogs"],
+  ["/manager/instructors", "Instructors"],
+  ["/admin/dashboard", "Admin Dashboard"],
+  ["/admin/worklog", "Organization Worklogs"],
+  ["/admin/instructors", "Instructors"],
+  ["/admin/managers", "Managers"],
+  ["/admin/universities", "Universities"],
+];
+
+
+
 
 export function AppShell({
   role,
@@ -65,6 +99,19 @@ export function AppShell({
   const pathname = usePathname();
   const nav = NAV_BY_ROLE[role];
 
+  /* Published by whichever `PageHeader` is mounted. `useCallback` so the
+     context value is stable and a page's publish effect does not re-run on
+     every shell render. */
+  const [heading, setHeading] = useState<PageHeading | null>(null);
+  const publishHeading = useCallback((h: PageHeading | null) => setHeading(h), []);
+
+  /* The published heading wins; the path names the page until it arrives. */
+  const fallbackTitle =
+    TITLE_BY_PATH.find(([href]) => pathname.startsWith(href))?.[1] ??
+    nav.find((item) => pathname.startsWith(item.href))?.label ??
+    "";
+  const shown: PageHeading | null = heading ?? (fallbackTitle ? { title: fallbackTitle } : null);
+
   // Navigating closes the drawer. Without this it stays open over the page the
   // user just asked for, which on a phone looks like the tap did nothing.
   useEffect(() => {
@@ -79,27 +126,21 @@ export function AppShell({
             not walked through nine nav items to reach the content (§36). */}
         <a
           href="#main"
-          className="sr-only-text focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[60] focus:rounded-control focus:bg-brand-navy focus:px-4 focus:py-2 focus:text-sm focus:text-white"
+          className="sr-only-text focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[60] focus:rounded-control focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:text-white"
         >
           Skip to content
         </a>
 
-        {/* Desktop sidebar — a fixed Navy surface, one of the two strongest
-            visual anchors of the product (the other is the wordmark inside
-            it). It does not follow the workspace's light/dark switching; see
-            the token comment in globals.css. */}
-        {/* Blue, matching the instructor's bar and this shell's own mobile one.
-            The `sidebar-*` TOKENS stay navy on purpose — the login page and the
-            marketing bands still use them and are still navy — so the colours
-            here are named outright rather than by repointing a token that other
-            surfaces depend on. */}
-        <aside className="fixed inset-y-0 left-0 z-50 hidden w-60 bg-brand-navy lg:flex lg:flex-col">
+        {/* Desktop sidebar — a light rail separated from the canvas by a
+            hairline rather than by a colour change, so the product reads as one
+            surface with navigation down its left edge instead of a dark chrome
+            with a light document pinned to it. The colours come from the
+            `sidebar-*` tokens; globals.css records why they moved. */}
+        <aside className="fixed inset-y-0 left-0 z-50 hidden w-60 border-r border-sidebar-border bg-sidebar-bg lg:flex lg:flex-col">
           <SidebarContent
             role={role}
             nav={nav}
             pathname={pathname}
-            userName={userName}
-            account={account}
           />
         </aside>
 
@@ -111,13 +152,11 @@ export function AppShell({
               onClick={() => setDrawerOpen(false)}
               className="absolute inset-0 bg-black/40"
             />
-            <aside className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-brand-navy">
+            <aside className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-sidebar-bg">
               <SidebarContent
                 role={role}
                 nav={nav}
                 pathname={pathname}
-                userName={userName}
-                account={account}
                 onClose={() => setDrawerOpen(false)}
               />
             </aside>
@@ -141,43 +180,78 @@ export function AppShell({
            * z-20 — under the manager sheet's own sticky header — so the bell
            * and profile panels opened UNDERNEATH the table. */}
           <header
-            /* Blue, matching `InstructorShell`'s bar — see the note there for
-               why the `sidebar-*` tokens cannot come along. The desktop
-               SIDEBAR stays navy: it is a vertical rail, not this bar, and the
-               two are never on screen together. */
-            className="sticky top-0 z-50 bg-brand-navy lg:hidden"
+            /* Mobile only. The desktop rail and its top bar are `lg:`-gated, so
+               this bar and they are never on screen together. */
+            /* ── Light, like the rest of the chrome ─────────────────────
+               It was `bg-brand-navy` with white controls on it — the last
+               surviving piece of the dark shell. The rail beside it is white
+               now and the desktop bar above the same content is white, so a
+               phone was the one place the product still opened dark. Same
+               surface, same hairline, same controls as the desktop bar. */
+            className="sticky top-0 z-50 border-b border-line bg-surface lg:hidden"
           >
             <div className="flex h-14 items-center gap-2 px-4 sm:px-6 lg:px-8">
               <IconButton
                 label="Open navigation"
                 onClick={() => setDrawerOpen(true)}
-                className="-ml-2 text-white/80 hover:bg-white/15 hover:text-white lg:hidden"
+                className="-ml-2 lg:hidden"
               >
                 <IconMenu size={20} />
               </IconButton>
 
-              <span className="font-display text-sm font-semibold tracking-tight text-white lg:hidden">
+              <span className="font-display text-sm font-semibold tracking-tight text-content lg:hidden">
                 NIAT
               </span>
 
               <div className="ml-auto flex items-center gap-1">
-                <NotificationBell
-                  placement="header-dark"
-                  className="text-white/80 hover:bg-white/15 hover:text-white"
-                />
+                <NotificationBell placement="header" />
                 {/* The profile menu lives in the sidebar footer on desktop
                     (§7). This whole bar is mobile-only now, so no `lg:hidden`
                     is needed here any more. */}
-                <UserMenu userName={userName} account={account} />
+                <UserMenu userName={userName} account={account} tone="light" />
+              </div>
+            </div>
+          </header>
+
+          {/* ── The desktop top bar ──────────────────────────────────────
+           * Page identity on the left, account on the right, one rule beneath.
+           * It is the same height as the wordmark row in the rail, so the two
+           * meet on a single line across the width of the screen.
+           *
+           * There is deliberately NO search field here. The reference carries
+           * one; this product has no global search behind it, and a box that
+           * looks like it searches and does nothing is worse than an honest
+           * gap. The bell, by contrast, is real — it is backed by the
+           * notifications the product already sends. */}
+          <header className="sticky top-0 z-40 hidden border-b border-line bg-surface lg:block">
+            <div className="flex h-16 items-center gap-4 px-6 lg:px-8">
+              <div className="min-w-0 flex-1">
+                {shown ? (
+                  <>
+                    {shown.breadcrumb ? (
+                      <div className="mb-0.5 text-xs text-muted">{shown.breadcrumb}</div>
+                    ) : null}
+                    <h1 className="truncate text-xl font-bold tracking-tight text-content">
+                      {shown.title}
+                    </h1>
+                    {shown.description ? (
+                      <p className="truncate text-[13px] text-muted">{shown.description}</p>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <NotificationBell placement="header" />
+                <UserMenu userName={userName} role={role} account={account} tone="light" />
               </div>
             </div>
           </header>
 
           <main
             id="main"
-            className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
+            className="mx-auto w-full max-w-[96rem] px-4 py-6 sm:px-6 lg:px-8 lg:py-7"
           >
-            {children}
+            <PageHeadingSlot.Provider value={publishHeading}>{children}</PageHeadingSlot.Provider>
           </main>
         </div>
       </div>
@@ -204,216 +278,6 @@ type AccountControls = {
   requestSignOut: () => void;
 };
 
-/**
- * Signing out asks first.
- *
- * A misplaced click on a menu should not discard an unsaved form. It shares
- * `useSignOut()` with nothing else — the confirmation IS the only path now, so
- * neither menu can sign somebody out on a single click.
- */
-function SignOutConfirm({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { signOut, busy } = useSignOut();
-  return (
-    <ConfirmDialog
-      open={open}
-      onClose={onClose}
-      onConfirm={signOut}
-      pending={busy}
-      title="Sign out?"
-      description="You will be returned to the sign-in page. Anything you have not saved will be lost."
-      confirmLabel="Sign out"
-      destructive
-    />
-  );
-}
-
-function SidebarContent({
-  role,
-  nav,
-  pathname,
-  userName,
-  account,
-  onClose,
-}: {
-  role: Role;
-  nav: NavItem[];
-  pathname: string;
-  userName: string;
-  account: AccountControls;
-  onClose?: () => void;
-}) {
-  return (
-    <>
-      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-white/20 px-4">
-        <div className="min-w-0">
-          <p className="font-display truncate text-sm font-semibold tracking-tight text-white">
-            NIAT
-          </p>
-          <p className="truncate text-xs text-white">{ROLE_LABEL[role]}</p>
-        </div>
-        {onClose ? (
-          <IconButton
-            label="Close navigation"
-            onClick={onClose}
-            className="-mr-2 text-white/80 hover:bg-white/15 hover:text-white"
-          >
-            <IconClose size={20} />
-          </IconButton>
-        ) : null}
-      </div>
-
-      <nav aria-label="Main" className="flex-1 overflow-y-auto p-3">
-        {GROUP_ORDER.map((group, groupIndex) => {
-          const items = nav.filter((item) => item.group === group);
-          if (items.length === 0) return null;
-
-          return (
-            <ul
-              key={group}
-              className={
-                groupIndex > 0
-                  ? "mt-3 space-y-0.5 border-t border-white/20 pt-3"
-                  : "space-y-0.5"
-              }
-            >
-              {items.map((item) => {
-                const Icon = item.icon;
-                const active =
-                  pathname === item.href || pathname.startsWith(`${item.href}/`);
-                return (
-                  <li key={item.href}>
-                    {/* The active item INVERTS — white pill, blue label —
-                        because the rail is now that same blue and a blue pill
-                        on it is not a pill. Inactive items are full white
-                        rather than a tint: at 14px they are small text, and no
-                        tint of white clears 4.5:1 on this blue. The pill is
-                        what separates the two, which is what a segmented
-                        control does everywhere else in the product. */}
-                    <Link
-                      href={item.href}
-                      aria-current={active ? "page" : undefined}
-                      className={`flex items-center gap-2.5 rounded-control px-2.5 py-2 text-sm font-medium transition-colors ${
-                        active
-                          ? "bg-white text-primary-text"
-                          : "text-white hover:bg-white/15"
-                      }`}
-                    >
-                      <Icon size={20} className="shrink-0" />
-                      <span className="truncate">{item.label}</span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          );
-        })}
-      </nav>
-
-      {/* Sidebar footer (§7). Desktop only — on mobile the drawer is transient,
-          so these stay in the header instead.
-
-          The bell sits beside the profile rather than in a bar of its own: both
-          are about the person signed in, not about the page, and one row of
-          chrome is enough for them. */}
-      <div className="hidden shrink-0 items-center gap-1 border-t border-white/20 p-3 lg:flex">
-        <div className="min-w-0 flex-1">
-          <SidebarProfile userName={userName} role={role} account={account} />
-        </div>
-        <NotificationBell
-          placement="sidebar-footer"
-          className="shrink-0 text-white/80 hover:bg-white/15 hover:text-white"
-        />
-      </div>
-    </>
-  );
-}
-
-/**
- * The profile control that sits at the bottom of the desktop sidebar.
- *
- * Deliberately NOT a second copy of `UserMenu`: that one is styled for a
- * white header and lives in the mobile header, this one is styled for the
- * navy sidebar. They share the same sign-out behaviour via `useSignOut()` so
- * the actual logic has one definition — only the presentation differs.
- *
- * Opens on hover, on the same timing as the instructor's chip, via
- * `useHoverMenu()`. It used to open only on click while the instructor's
- * opened on hover, which made the same control behave differently depending on
- * who was signed in. The panel also carries the same header — photo, name,
- * role, employee id — because "am I looking at my own account?" is the question
- * the chip exists to answer, and an id is what settles it.
- */
-function SidebarProfile({
-  userName,
-  role,
-  account,
-}: {
-  userName: string;
-  role: Role;
-  account: AccountControls;
-}) {
-  const menu = useHoverMenu();
-  const name = account.profile?.name ?? userName;
-
-  return (
-    <div className="relative" {...menu.hoverProps}>
-      {menu.open ? (
-        /* Opens to the RIGHT of the rail rather than upward over it.
-           Upward, the panel covered the navigation it sits under — the list
-           somebody may well have been on their way to — and the taller it got
-           the more of it went. Sideways it opens over the page instead, which
-           is the surface with room to spare.
-           `bottom-0` rather than `top-0`: the trigger is the last thing in the
-           rail, so the panel aligns to its bottom edge and grows upward from
-           there instead of running off the foot of the window.
-           The gap is PADDING on the positioned box, not a margin on the panel,
-           so the pointer never crosses a strip belonging to neither. */
-        <div className="absolute bottom-0 left-full z-20 w-60 pl-2">
-          <div
-            role="menu"
-            /* No name/photo/ID header block — the trigger this opens from
-               already shows both, right below it. */
-            className="overflow-hidden rounded-card border border-line bg-surface shadow-raised"
-          >
-            <AccountMenuItems account={account} onPicked={menu.closeNow} />
-          </div>
-        </div>
-      ) : null}
-
-      <button
-        onClick={menu.toggle}
-        aria-expanded={menu.open}
-        aria-haspopup="menu"
-        className="flex w-full items-center gap-2.5 rounded-control px-2 py-2 text-left transition-colors hover:bg-white/15"
-      >
-        <Avatar
-          name={name}
-          avatarUrl={account.profile?.avatarUrl ?? null}
-          size={32}
-          className="bg-white/20 text-white"
-        />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium text-white">{name}</span>
-          <span className="block truncate text-xs text-white">{ROLE_LABEL[role]}</span>
-        </span>
-        <IconChevronDown
-          size={16}
-          className={`shrink-0 text-white/80 transition-transform ${
-            menu.open ? "rotate-180" : ""
-          }`}
-        />
-      </button>
-    </div>
-  );
-}
-
-/**
- * The three account actions, shared verbatim by both profile controls.
- *
- * One definition, so the sidebar and the mobile header can never offer
- * different things — which is what happened when each owned its own sign-out
- * button and only one of them ever gained a confirmation.
- */
 function AccountMenuItems({
   account,
   onPicked,
@@ -483,14 +347,154 @@ function useSignOut() {
   return { signOut, busy };
 }
 
+/**
+ * Signing out asks first.
+ *
+ * A misplaced click on a menu should not discard an unsaved form. It shares
+ * `useSignOut()` with nothing else — the confirmation IS the only path now, so
+ * neither menu can sign somebody out on a single click.
+ */
+function SignOutConfirm({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { signOut, busy } = useSignOut();
+  return (
+    <ConfirmDialog
+      open={open}
+      onClose={onClose}
+      onConfirm={signOut}
+      pending={busy}
+      title="Sign out?"
+      description="You will be returned to the sign-in page. Anything you have not saved will be lost."
+      confirmLabel="Sign out"
+      destructive
+    />
+  );
+}
+
+function SidebarContent({
+  role,
+  nav,
+  pathname,
+  onClose,
+}: {
+  role: Role;
+  nav: NavItem[];
+  pathname: string;
+  onClose?: () => void;
+}) {
+  return (
+    <>
+      {/* The wordmark row is the same height as the page header beside it, so
+          the rail's foot and the title's baseline sit on one line across the
+          whole screen. The product is NIAT — the reference's own brand is a
+          mock and does not travel with its layout. */}
+      <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-sidebar-border px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            aria-hidden
+            className="grid size-9 shrink-0 place-items-center rounded-control bg-primary text-inverted"
+          >
+            <IconOverview size={20} />
+          </span>
+          <span className="min-w-0">
+            <span className="font-display block truncate text-sm font-semibold tracking-tight text-sidebar-text">
+              NIAT
+            </span>
+            <span className="block truncate text-[11px] leading-tight text-sidebar-text-muted">
+              {ROLE_LABEL[role]}
+            </span>
+          </span>
+        </div>
+        {onClose ? (
+          <IconButton
+            label="Close navigation"
+            onClick={onClose}
+            className="-mr-2 text-sidebar-text-muted hover:bg-sidebar-hover-bg hover:text-sidebar-text"
+          >
+            <IconClose size={20} />
+          </IconButton>
+        ) : null}
+      </div>
+
+      <nav aria-label="Main" className="flex-1 overflow-y-auto p-3">
+        {GROUP_ORDER.map((group, groupIndex) => {
+          const items = nav.filter((item) => item.group === group);
+          if (items.length === 0) return null;
+
+          return (
+            <ul
+              key={group}
+              className={
+                groupIndex > 0
+                  ? "mt-3 space-y-0.5 border-t border-sidebar-border pt-3"
+                  : "space-y-0.5"
+              }
+            >
+              {items.map((item) => {
+                const Icon = item.icon;
+                const active =
+                  pathname === item.href || pathname.startsWith(`${item.href}/`);
+                return (
+                  <li key={item.href}>
+                    {/* Selected is a soft blue wash, blue text and a short
+                        indicator bar at the leading edge — three quiet signals
+                        rather than one loud one. On a white rail an inverted
+                        pill would be the loudest object on the screen, which is
+                        not what "you are here" needs to be.
+
+                        The bar is drawn with a pseudo-element rather than a
+                        border so an unselected item is not one transparent
+                        border-width narrower than its neighbours. */}
+                    <Link
+                      href={item.href}
+                      aria-current={active ? "page" : undefined}
+                      className={`relative flex items-center gap-3 rounded-control px-3 py-2.5 text-sm font-medium transition-colors ${
+                        active
+                          ? "bg-sidebar-active-bg text-primary-text before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-sidebar-active-accent before:content-['']"
+                          : "text-sidebar-text hover:bg-sidebar-hover-bg"
+                      }`}
+                    >
+                      <Icon
+                        size={20}
+                        className={`shrink-0 ${active ? "text-primary" : "text-sidebar-text-muted"}`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          );
+        })}
+      </nav>
+
+      {/* The bell and the profile used to sit down here. They moved to the top
+          bar, where "who am I, and what wants my attention" reads as one group
+          beside the page's own title rather than as a footnote under the
+          navigation. */}
+    </>
+  );
+}
+
 function UserMenu({
   userName,
   account,
+  role,
+  tone = "dark",
 }: {
   userName: string;
   account: AccountControls;
+  /** Shown under the name on the light bar, as the reference does. */
+  role?: Role;
+  /**
+   * Which surface the trigger sits on. One component rather than two, because
+   * the MENU it opens is identical on both and a second copy would be a second
+   * account experience waiting to drift.
+   */
+  tone?: "dark" | "light";
 }) {
   const [open, setOpen] = useState(false);
+  const light = tone === "light";
+  const name = account.profile?.name ?? userName;
 
   return (
     <div className="relative">
@@ -498,17 +502,32 @@ function UserMenu({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="menu"
-        className="flex items-center gap-2 rounded-control px-1.5 py-1.5 transition-colors hover:bg-white/15"
+        className={`flex items-center gap-2.5 rounded-control px-1.5 py-1.5 transition-colors ${
+          light ? "hover:bg-sunken" : "hover:bg-white/15"
+        }`}
       >
         <Avatar
-          name={userName}
+          name={name}
           avatarUrl={account.profile?.avatarUrl ?? null}
-          size={28}
-          className="bg-white/20 text-white"
+          size={light ? 34 : 28}
+          className={light ? "bg-primary-subtle text-primary-text" : "bg-white/20 text-white"}
         />
-        <span className="hidden max-w-32 truncate text-sm text-white sm:inline">
-          {userName}
-        </span>
+        {light ? (
+          <span className="hidden min-w-0 text-left sm:block">
+            <span className="block max-w-36 truncate text-sm font-semibold text-content">
+              {name}
+            </span>
+            {role ? (
+              <span className="block text-xs text-muted">{ROLE_LABEL[role]}</span>
+            ) : null}
+          </span>
+        ) : (
+          <span className="hidden max-w-32 truncate text-sm text-white sm:inline">{name}</span>
+        )}
+        <IconChevronDown
+          size={16}
+          className={`hidden shrink-0 sm:block ${light ? "text-subtle" : "text-white/80"}`}
+        />
       </button>
 
       {open ? (

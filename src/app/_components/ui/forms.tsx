@@ -131,24 +131,100 @@ export function FieldGroup({
   );
 }
 
-/** A row of filters that can be cleared as a unit (§46). */
+/**
+ * The filter bar: one persistent row of controls above the thing they narrow.
+ *
+ * ── One bar, every list screen ────────────────────────────────────────────
+ * The worklog screens had built their own copy of this — same card, same
+ * `items-end` row, same gap — because the shared one had no slot for a trailing
+ * Export button. Two bars with the same job drift the moment one of them is
+ * touched, so the slot moved here instead and the copy was deleted.
+ *
+ * `actions` sits hard right and holds what ACTS on the narrowed set (Export),
+ * as distinct from `children`, which narrow it. Clear is drawn after the
+ * actions and only when something is actually filtered, so a bar at rest offers
+ * nothing to undo.
+ */
 export function FilterBar({
   children,
+  actions,
   onClear,
   isFiltered,
+  clearLabel = "Clear filters",
 }: {
   children: ReactNode;
+  /** Controls that act on the result — Export. Never a filter. */
+  actions?: ReactNode;
   onClear?: () => void;
   isFiltered?: boolean;
+  clearLabel?: string;
+}) {
+  const trailing = actions || (onClear && isFiltered);
+  return (
+    <div className="flex flex-wrap items-end gap-3 rounded-card border border-line bg-surface px-4 py-3.5 shadow-card">
+      {children}
+      {trailing ? (
+        <div className="ml-auto flex items-end gap-2">
+          {actions}
+          {onClear && isFiltered ? (
+            <Button variant="ghost" size="sm" onClick={onClear}>
+              {clearLabel}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * A segmented switch between views of the same thing — Day / Week / Month.
+ *
+ * ── Why this is not three links ───────────────────────────────────────────
+ * The options are readings of ONE subject, not four destinations, and the
+ * control has to say so: a bordered track holding the whole set, with the
+ * selected one filled. Three separate buttons would let a screen show none
+ * selected, or two.
+ *
+ * It was written three times — the instructor's own worklog, the roster sheet,
+ * and nothing else could match either without copying a fourth. The active fill
+ * is the brand blue in every one of them, which is the only part that was ever
+ * consistent; the padding, the radius and the font weight were not.
+ */
+export function SegmentedTabs<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T;
+  options: ReadonlyArray<{ value: T; label: string }>;
+  onChange: (next: T) => void;
+  /** Names the group for a screen reader — "View", "Period". */
+  label: string;
 }) {
   return (
-    <div className="flex flex-wrap items-end gap-3 rounded-card border border-line bg-surface p-4 shadow-card">
-      {children}
-      {onClear && isFiltered ? (
-        <Button variant="ghost" size="sm" onClick={onClear} className="ml-auto">
-          Clear filters
-        </Button>
-      ) : null}
+    <div
+      role="group"
+      aria-label={label}
+      className="inline-flex gap-1 rounded-control border border-line bg-surface p-1"
+    >
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          onClick={() => onChange(o.value)}
+          aria-pressed={value === o.value}
+          className={cx(
+            "rounded-[calc(var(--radius-control)-2px)] px-4 py-1.5 text-sm font-semibold transition-colors",
+            value === o.value
+              ? "bg-primary text-white"
+              : "text-muted hover:bg-primary-subtle hover:text-primary-text",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
     </div>
   );
 }

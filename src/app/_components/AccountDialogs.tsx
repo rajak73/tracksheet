@@ -45,57 +45,17 @@ export type MyProfile = {
 const MAX_AVATAR_BYTES = 256 * 1024;
 const ACCEPTED_IMAGE = ["image/png", "image/jpeg", "image/webp"];
 
-/** Initials, for when there is no picture. Never a generated cartoon. */
-export function initialsOf(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]!.toUpperCase())
-    .join("");
-}
-
-/**
- * The person's picture, or their initials.
- *
- * `alt=""` because the name is always rendered beside it — announcing it twice
- * is noise for a screen reader, not information.
- */
-export function Avatar({
-  name,
-  avatarUrl,
-  size = 40,
-  className = "",
-}: {
-  name: string;
-  avatarUrl: string | null;
-  size?: number;
-  className?: string;
-}) {
-  const dimension = { width: size, height: size };
-  if (avatarUrl) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={avatarUrl}
-        alt=""
-        style={dimension}
-        className={`shrink-0 rounded-full object-cover ${className}`}
-      />
-    );
-  }
-  return (
-    <span
-      aria-hidden
-      style={dimension}
-      className={`flex shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-        className || "bg-primary-subtle text-primary-text"
-      }`}
-    >
-      {initialsOf(name) || "?"}
-    </span>
-  );
-}
+/* `Avatar` and `initialsOf` moved to the shared kit — see `ui/data.tsx`. They
+   are re-exported here so the screens that already import them from this module
+   keep working, and so nothing has two avatars to choose between. The
+   implementation is unchanged: same picture-or-initials rule, same first-two-
+   words initials, same `alt=""` (the name is always rendered beside it, and
+   announcing it twice is noise for a screen reader rather than information). */
+export { Avatar, initialsOf } from "@/app/_components/ui/data";
+/* Imported as well as re-exported: a re-export forwards the name to importers
+   of this module but does not bring it into this module's own scope, and the
+   password dialog below renders one. */
+import { Avatar } from "@/app/_components/ui/data";
 
 /**
  * The account dialog: whichever half the menu asked for, and only that one.
@@ -126,7 +86,7 @@ export function AccountDialog({
   onSaved: (profile: MyProfile) => void;
   /**
    * Lets Profile settings offer its own way to Change password, for a caller
-   * whose menu no longer lists both as separate items — see `InstructorShell`.
+   * whose menu no longer lists both as separate items — see `AppShell`.
    * Omitted, Profile settings has no such link; a caller whose menu still
    * offers "Change password" directly (`AppShell`) needs nothing extra here.
    */
