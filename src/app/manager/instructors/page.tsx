@@ -193,7 +193,7 @@ export default function ManagerInstructorsPage() {
   }, [removing, toast, reload]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
         title="Instructors"
         description="The instructors who report to you."

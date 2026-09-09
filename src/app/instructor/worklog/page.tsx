@@ -48,7 +48,15 @@ import { workingHours as workingHoursCell } from "@/domain/worklog-report";
 import { addDays, weekOf, weeksOfMonth } from "@/domain/periods";
 import { buildDayRow, type DayRow } from "@/domain/worklog-day-rows";
 import { Dialog, useToast } from "@/app/_components/interactive";
-import { Button, EmptyState, ErrorState, TableSkeleton } from "@/app/_components/ui";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  SegmentedTabs,
+  TableSkeleton,
+} from "@/app/_components/ui";
+import { IconCalendar } from "@/app/_components/icons";
 import { DayInsightCell } from "@/app/_components/DayInsightCell";
 import { InstructorDayDetail } from "@/app/_components/InstructorDayDetail";
 import {
@@ -920,6 +928,18 @@ export default function WorkLogHistoryPage() {
    * still one day, and it has to be able to say so. */
   const singleDay = view === "date" && windowFrom === windowTo;
 
+  /* What the period control prints. One label for the range on screen, in the
+     shape the reference uses for each scope: a named day, a week's span, or a
+     month. */
+  const rangeLabel =
+    view === "month"
+      ? monthLabel(windowFrom.slice(0, 7))
+      : view === "week"
+        ? weekLabel(windowFrom)
+        : singleDay
+          ? longDate(windowFrom)
+          : `${longDate(windowFrom)} – ${longDate(windowTo)}`;
+
   const [noteSaving, setNoteSaving] = useState(false);
 
   /**
@@ -972,125 +992,75 @@ export default function WorkLogHistoryPage() {
 
   return (
     <div>
-      {/* ── The day's action, above the card ────────────────────────────────
-          The page's TITLE is not here any more: the shell's top bar carries it,
-          as it does on every other screen, so a reader is not told twice what
-          they are looking at. What remains is the one control that is still
-          true tomorrow morning — whether today needs writing, or correcting. */}
-      <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
+      {/* The render's top bar is two lines on every screen. This page published
+          only a title, so its bar sat a line shorter than the rest. */}
+      <PageHeader
+        title="My Worklog"
+        description="Review your daily activity and weekly progress."
+      />
 
-        {/* ── The day's state, right of the heading ─────────────────────
-            One control, and no standing message.
+      {/* ── The reference shell ────────────────────────────────────────────
+          Tabs on the left, period navigation on the right, both sitting on the
+          canvas — then the content cards below.
 
-            "Great job!" is a POPUP — the toast `submit()` raises, and the one
-            the edit path raises after it. A banner saying the same words was
-            printed on every load for as long as today stayed submitted, which
-            congratulates a page load rather than an action, and put the same
-            sentence on screen twice the moment the toast appeared over it.
+          There used to be ONE large white panel wrapping the whole screen, with
+          its own "Daily activity" heading inside it. That heading repeated what
+          the top bar already says, and the panel put a second box around cards
+          that are already boxes. The reference has neither. */}
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
+        <SegmentedTabs
+          label="View"
+          value={view === "date" ? "date" : view}
+          onChange={(v: "date" | "week" | "month") => {
+            /* A view change is a change of question, and a new question is
+               asked about now — so each view resets the calendar to the range
+               it is about to show rather than carrying a date the reader chose
+               while asking something else.
 
-            What stays here is the thing that is still true tomorrow morning:
-            whether today needs writing, or can be corrected. */}
-        {/* The product's own Button, not a hand-built one. These two were
-            `h-[42px]` and `rounded-[6px]` — a height and a radius that exist
-            nowhere else, so the one action on this screen was the one control
-            in the product that did not match the others. The success tint on
-            the edit state is a className over the secondary variant, which
-            keeps the height, radius, padding and type shared. */}
-        {!todayInView ? null : hasSubmittedToday ? (
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={openEditToday}
-            className="shrink-0 border-success/40 bg-success-subtle font-semibold text-success-text hover:bg-success/10"
-          >
-            <Pencil />
-            Edit Today&rsquo;s Log
-          </Button>
-        ) : (
-          <Button type="button" onClick={() => openNew()} className="shrink-0 font-semibold">
-            <Plus />
-            Today&rsquo;s Work Log
-          </Button>
-        )}
+               All four keys in ONE patch: `router.replace` does not update the
+               address synchronously, so four calls would each read the same URL
+               and only the last would survive. */
+            const range =
+              v === "week"
+                ? defaultWeekRange(zone)
+                : v === "month"
+                  ? monthRange(todayIn(zone))
+                  : defaultDayRange(zone);
+            setQ({ view: v, from: range.from, to: range.to, page: "1" });
+          }}
+          options={[
+            { value: "date", label: "Day" },
+            { value: "week", label: "Week" },
+            { value: "month", label: "Month" },
+          ]}
+        />
+
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="flex h-11 items-center gap-2.5 rounded-ref-control border border-ref-line bg-ref-surface px-4 text-[0.94rem] font-semibold text-ref-ink">
+            <IconCalendar size={16} className="text-ref-ink-3" />
+            {rangeLabel}
+          </span>
+          {!todayInView ? null : hasSubmittedToday ? (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={openEditToday}
+              className="shrink-0 border-success/40 bg-success-subtle font-semibold text-success-text hover:bg-success/10"
+            >
+              <Pencil />
+              Edit Worklog
+            </Button>
+          ) : (
+            <Button type="button" onClick={() => openNew()} className="shrink-0">
+              <Plus />
+              Today&rsquo;s Work Log
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* ── The one card ────────────────────────────────────────────────────
-          Everything that reads the table lives in it: its heading, the view
-          switch, the strip, the filters, the table itself and the count. One
-          container, so switching Date Wise to Weekly changes what is inside it
-          rather than swapping one card for another. */}
-      {/* `border-line`, the real token. This said `border-line-card`, which is
-          not one — so Tailwind generated no colour and `border` fell back to
-          its default of `currentColor`, drawing the card's outline in the dark
-          text colour. A black box around a white card, from a typo in a name
-          nothing validates. */}
-      <div className="mt-5 rounded-card border border-line bg-surface shadow-card">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3 sm:px-6">
-          {/* Named for what the control beside it changes, not for the page —
-              the bar above already says which page this is. */}
-          <h2 className="text-base font-bold tracking-tight text-primary-text">
-            {view === "date" ? "Daily activity" : view === "week" ? "Weekly summary" : "Monthly summary"}
-          </h2>
-          <div className="flex flex-wrap items-center gap-3">
-          <div className="inline-flex gap-1 rounded-control border border-line bg-surface p-1">
-            {(["date", "week", "month"] as const).map((v) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() => {
-                  /* A view change is a change of question, and the answer to a
-                     new question starts at now — so both views reset the filters
-                     to today rather than carrying a date the reader chose while
-                     asking something else. */
-                  /* Each view sets the calendar to the range it is about to
-                     show: Week Wise to this week's Monday and Sunday, Day Wise
-                     to one page of days ending today. The filters and the table
-                     then describe the same period rather than the filters
-                     describing one the table has never shown.
+      <div className="mt-5">
 
-                     All four in ONE patch: `router.replace` does not update the
-                     address synchronously, so four calls here would each read
-                     the same URL and the last would be the only one kept. */
-                  const range =
-                    v === "week"
-                      ? defaultWeekRange(zone)
-                      : v === "month"
-                        ? monthRange(todayIn(zone))
-                        : defaultDayRange(zone);
-                  setQ({ view: v, from: range.from, to: range.to, page: "1" });
-                }}
-                aria-pressed={view === v}
-                className={`rounded-[calc(var(--radius-control)-2px)] px-4 py-1.5 text-sm font-semibold transition-colors ${
-                  view === v
-                    ? "bg-primary text-white"
-                    : "text-muted hover:bg-primary-subtle hover:text-primary-text"
-                }`}
-              >
-                {v === "date" ? "Day" : v === "week" ? "Week" : "Month"}
-              </button>
-            ))}
-          </div>
-
-          {/* Submission feedback is the toast `submit()` fires — see below —
-              not a persistent banner here. A banner gated on "today has a row"
-              reappeared on every reload for as long as that stayed true, which
-              read as congratulating a page load rather than an action.
-
-              Two states, read from `hasSubmittedToday` — the same rows the
-              table below renders, so this button and that table can never
-              disagree about whether today has anything written yet. Distinct
-              styling rather than just a different label: a glance should tell
-              which state this is, not just a read.
-
-              Shown only while today is in the range on screen. An instructor
-              records today and nothing else, so a control for it sitting above
-              a table of last April was offering the one day that table does not
-              contain — and, worse, guessing its state from rows that could not
-              answer. See `todayInView`. */}
-          </div>
-        </div>
-
-        <div className="px-5 pb-5 sm:px-6 sm:pb-6">
       {/* ── Filters ───────────────────────────────────────────────────────
         * One row: each label sits BESIDE its input rather than above it, which
         * is what the client's design shows and what lets the whole bar fit on
@@ -1302,6 +1272,10 @@ export default function WorkLogHistoryPage() {
                     from={group.dates[0]!}
                     to={group.dates[group.dates.length - 1]!}
                     breakdown={breakdownFor(group)}
+                    /* This IS the screen, so it carries the reference's own
+                       framing: the titled summary card with the period's
+                       reading beside it. */
+                    chrome
                   />
                 </section>
               );
@@ -1731,8 +1705,6 @@ export default function WorkLogHistoryPage() {
           <Pager page={page} lastPage={lastPage} onPage={setPage} />
         </div>
       ) : null}
-
-        </div>
       </div>
 
       <Dialog

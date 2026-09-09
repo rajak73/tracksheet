@@ -33,14 +33,14 @@ import { formatDayAs } from "@/app/_lib/format";
 import {
   ButtonLink,
   Card,
-  CardBody,
-  CardHeader,
   EmptyState,
   ErrorState,
+  PageHeader,
   StatGridSkeleton,
   StatTile,
 } from "@/app/_components/ui";
 import { CoverageRing } from "@/app/_components/CoverageRing";
+import { HeroIllustration } from "@/app/_components/HeroIllustration";
 import {
   coverageLabel,
   coverageMetricLabel,
@@ -53,7 +53,10 @@ import {
   IconActivity,
   IconCheck,
   IconClock,
+  IconChevronRight,
   IconInsight,
+  IconOverview,
+  IconReport,
 } from "@/app/_components/icons";
 
 type DayRow = { logDate: string; workingMinutes: number };
@@ -152,169 +155,279 @@ export default function InstructorDashboardPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      {/* ── The greeting band ─────────────────────────────────────────────
-          The reference opens on one, and it carries exactly two true things:
-          who is signed in, and what day it is. No figures — every number on
-          this page has a card of its own below, and repeating one here would
-          give the reader two places to check the same fact.
+      {/* ── The top bar's second line ─────────────────────────────────────
+          The reference header is two lines: the page name, and a muted line
+          under it. This page published only a title, so its bar sat a line
+          shorter than every other screen's and the whole composition rode
+          high against the renders.
 
-          No illustration and no slogan panel: both belong to the reference's
-          own brand, and neither is an asset this repository has. */}
-      <div className="rounded-card border border-line bg-primary-subtle px-6 py-5">
-        <p className="text-xs font-semibold uppercase tracking-wide text-primary-text">
-          {greeting}
-        </p>
-        <h2 className="mt-1 text-2xl font-bold tracking-tight text-content">
-          {firstName || "Welcome"}
-        </h2>
-        <p className="mt-1 text-sm text-muted">
-          {formatDayAs(today, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
-        </p>
-      </div>
+          It carries the campus date rather than a tagline. The reference's
+          own second line is marketing copy; a date is the thing this header
+          can say that the reader cannot already see. */}
+      <PageHeader
+        title="Instructor Dashboard"
+        description={formatDayAs(today, {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        })}
+      />
+
+      {/* ── The hero band ────────────────────────────────────────────────
+          The reference opens on a wide soft-blue banner: the greeting and name
+          on the left, the illustrated instructor in the middle with a
+          handwritten aside, and a small Teach / Learn / Support / Grow panel on
+          the right with Grow picked out in blue.
+
+          It states two true things — who is signed in and what day it is. No
+          figures: every number on this page has a card of its own below, and
+          repeating one here would give the reader two places to check it. */}
+      <section
+        className="relative isolate overflow-hidden rounded-ref-panel"
+        style={{ minHeight: "var(--ref-hero-h)", background: "var(--ref-hero-bg)" }}
+      >
+        {/* ── The illustration, as a layer rather than a flex child ─────────
+            In the render the figure is anchored to the BOTTOM of the band and
+            runs off it — the laptop and the mug are cut by the band's edge. A
+            contained flex child cannot do that; it floats, and the crop's own
+            ground then reads as a pale rectangle sitting on the band.
+
+            So it spans the band's full height, its right edge lands exactly on
+            the aside's left edge, and its left edge is feathered into the
+            ground. Top, bottom and right coincide with the band, so those
+            three seams cannot exist; the mask removes the fourth. */}
+        <HeroIllustration
+          className="pointer-events-none absolute inset-y-0 hidden h-full w-auto select-none object-cover object-bottom xl:block"
+          style={{
+            right: "var(--ref-hero-art-right)",
+            maskImage: "linear-gradient(to right, transparent 0, #000 5rem)",
+            WebkitMaskImage: "linear-gradient(to right, transparent 0, #000 5rem)",
+          }}
+        />
+
+        <div
+          className="relative flex items-center gap-6 py-7 pl-10"
+          style={{ minHeight: "var(--ref-hero-h)", paddingRight: "var(--ref-hero-aside-x)" }}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-[1rem] font-semibold uppercase tracking-[0.12em] text-ref-ink-2">
+              {greeting}
+            </p>
+            <h2 className="mt-3 flex items-center gap-3 text-[3.5rem] font-extrabold leading-none tracking-tight text-ref-ink">
+              {firstName || "Welcome"}
+              <span aria-hidden className="text-[2.75rem]">👋</span>
+            </h2>
+            <p className="mt-5 max-w-[26rem] text-[1.15rem] leading-7 text-ref-ink-2">
+              Thanks for showing up and making a difference in our learners&rsquo; journey.
+            </p>
+          </div>
+
+          <div
+            className="hidden shrink-0 rounded-ref-card bg-white/65 px-8 py-6 lg:block"
+            style={{ width: "var(--ref-hero-aside-w)" }}
+          >
+            {["Teach", "Learn", "Support"].map((word) => (
+              <p key={word} className="text-[1.1rem] leading-8 text-ref-ink-2">
+                {word}
+              </p>
+            ))}
+            <p className="text-[1.1rem] font-extrabold leading-8 text-ref-primary">Grow</p>
+            <span aria-hidden className="mt-2 block h-[5px] w-12 rounded-full bg-ref-primary" />
+          </div>
+        </div>
+      </section>
 
       {/* ── The three figures ─────────────────────────────────────────────
-          Today's state, today's hours, the week's hours, and the week's
-          coverage — the four things a person opening this page is checking. */}
+          The reference row: today's state with a green tinted panel behind it
+          when the day is in, today's hours, and the week with its coverage ring
+          riding on the same card. Coverage is a fact ABOUT the week; standing
+          it alone made the row read as four unrelated numbers. */}
       {todayData.loading && !todayData.data ? (
-        <StatGridSkeleton />
+        <StatGridSkeleton tiles={3} />
       ) : (
-        /* ── Three, as the reference draws them ─────────────────────────
-           Today's state, today's hours, and the week — with the coverage ring
-           riding on the week's own card rather than standing as a fourth.
-           Coverage IS a fact about the week, and a separate tile made the row
-           read as four unrelated numbers instead of three answers.
+        <div className="grid gap-5 lg:grid-cols-3">
+          <Card className="flex items-center gap-4 px-5 py-5">
+            <span
+              aria-hidden
+              className={`grid size-[3.25rem] shrink-0 place-items-center rounded-full ${
+                todayRow
+                  ? "bg-ref-success text-white"
+                  : "bg-ref-warning-soft text-ref-warning"
+              }`}
+            >
+              <IconCheck size={24} />
+            </span>
+            <div
+              className={`min-w-0 flex-1 rounded-ref-control px-3 py-2 ${
+                todayRow ? "bg-ref-success-soft/70" : ""
+              }`}
+            >
+              <p className="text-[0.92rem] font-medium text-ref-ink-2">Today&rsquo;s Worklog</p>
+              <p className="mt-0.5 text-[1.6rem] font-extrabold leading-tight tracking-tight text-ref-ink">
+                {todayRow ? "Submitted" : "Not submitted"}
+              </p>
+              <p className="mt-0.5 text-[0.82rem] text-ref-ink-3">
+                {todayRow
+                  ? "Nice work! Keep the momentum."
+                  : formatDayAs(today, { weekday: "long", day: "numeric", month: "long" })}
+              </p>
+            </div>
+          </Card>
 
-           The ring keeps its counts beside it. "100%" alone cannot say whether
-           that is five days of five or forty of forty. */
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <StatTile
-            icon={<IconCheck size={20} />}
-            chip={todayRow ? "success" : "warning"}
-            label="Today's Worklog"
-            value={todayRow ? "Submitted" : "Not submitted"}
-            tone={todayRow ? "success" : "warning"}
-            hint={formatDayAs(today, { weekday: "long", day: "numeric", month: "long" })}
-          />
-          <StatTile
-            icon={<IconClock size={20} />}
+            icon={<IconClock size={24} />}
             chip="primary"
             label="Hours Logged Today"
             value={todayRow ? formatInsightDuration(todayRow.workingMinutes) || "0 hr" : "0 hr"}
-            hint={`${formatDayAs(weekFrom, { day: "numeric", month: "short" })} – ${formatDayAs(weekTo, { day: "numeric", month: "short" })}`}
+            hint="On track for your goals."
           />
-          <StatTile
-            icon={<IconActivity size={20} />}
-            chip="primary"
-            label="This Week"
-            value={formatInsightDuration(insight?.total_minutes ?? 0) || "0 hr"}
-            hint={`${coverageLabel(coverage, insight?.days_logged ?? 0)} ${coverageMetricLabel(coverage)}`}
-            trailing={<CoverageRing coverage={coverage} />}
-          />
+
+          <Card className="flex items-center gap-4 px-5 py-5">
+            <span
+              aria-hidden
+              className="grid size-[3.25rem] shrink-0 place-items-center rounded-full bg-ref-purple-soft text-ref-purple"
+            >
+              <IconActivity size={24} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[0.92rem] font-medium text-ref-ink-2">This Week</p>
+              <p className="mt-0.5 text-[1.6rem] font-extrabold leading-tight tracking-tight text-ref-ink">
+                {formatInsightDuration(insight?.total_minutes ?? 0) || "0 hr"}
+              </p>
+              <p className="mt-0.5 text-[0.82rem] text-ref-ink-3">
+                {coverageLabel(coverage, insight?.days_logged ?? 0)}{" "}
+                {coverageMetricLabel(coverage)}
+              </p>
+            </div>
+            <CoverageRing coverage={coverage} size={68} />
+          </Card>
         </div>
       )}
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)]">
         {/* ── What the week went on ───────────────────────────────────────
-            The canonical week, in the order the aggregation returns it — which
-            is by time, heaviest first. No ranking of this page's own. */}
+            The canonical week, heaviest first — the order the aggregation
+            already returns. No ranking of this page's own. Each row is its own
+            bordered tile with a pastel icon, as the reference draws them. */}
         <Card>
-          <CardHeader
-            title="Main work this week"
-            actions={
-              <Link
-                href="/instructor/worklog?view=week"
-                className="text-xs font-medium text-primary-text underline underline-offset-2 hover:no-underline"
-              >
-                View all
-              </Link>
-            }
-          />
-          <CardBody>
+          <div className="flex items-center justify-between gap-3 px-6 pb-2 pt-5">
+            <div className="flex items-center gap-2.5">
+              <IconOverview size={20} className="text-ref-primary" />
+              <h2 className="text-[1.05rem] font-bold tracking-tight text-ref-ink">
+                Main Work This Week
+              </h2>
+            </div>
+            <Link
+              href="/instructor/worklog?view=week"
+              className="text-[0.88rem] font-semibold text-ref-primary hover:underline"
+            >
+              View All
+            </Link>
+          </div>
+          <div className="px-6 pb-6 pt-2">
             {lines.length === 0 ? (
               <EmptyState
-                title="Nothing summarised yet"
+                title="No activity summary yet"
                 description="Once this week's worklogs are read, the activities they cover appear here."
               />
             ) : (
-              <ul className="flex flex-col gap-2">
-                {lines.slice(0, 5).map((line, i) => (
+              <ul className="flex flex-col gap-3">
+                {lines.slice(0, 3).map((line, i) => (
                   <li
                     key={`${line.head}-${i}`}
-                    className="flex items-start justify-between gap-4 rounded-control border border-line-subtle bg-sunken px-3.5 py-3"
+                    className="flex items-center gap-4 rounded-ref-card border border-ref-line px-4 py-3.5"
                   >
-                    <span className="min-w-0">
-                      <span className="block text-sm font-semibold text-content">{line.head}</span>
+                    <span
+                      aria-hidden
+                      className={`grid size-11 shrink-0 place-items-center rounded-ref-control ${ROW_CHIP[i % ROW_CHIP.length]}`}
+                    >
+                      <IconInsight size={20} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[0.98rem] font-bold text-ref-ink">
+                        {line.head}
+                      </span>
                       {line.context.length > 0 ? (
-                        <span className="mt-0.5 block text-xs text-muted">
+                        <span className="mt-0.5 block truncate text-[0.83rem] text-ref-ink-3">
                           {line.context.join(", ")}
                         </span>
                       ) : null}
                     </span>
-                    <span className="tabular shrink-0 text-sm font-semibold text-content">
+                    <span className="tabular shrink-0 text-[0.98rem] font-bold text-ref-ink">
                       {formatInsightDuration(line.minutes)}
                     </span>
+                    <IconChevronRight size={16} className="shrink-0 text-ref-ink-3" />
                   </li>
                 ))}
               </ul>
             )}
-          </CardBody>
+          </div>
         </Card>
 
         {/* ── The stored reading of the week ──────────────────────────────
-            The reference calls this card AI Insight and fills it with prose —
-            praise for the reader's consistency and performance. The name is right
-            and the contents are not: this product's insight is a canonical
-            reading of what was filed, and the card states exactly that. Counts
-            and durations, from the stored week. No sentence grading the
-            person, because nothing in this system is entitled to write one. */}
-        <Card>
-          <CardHeader
-            title="AI Insight"
-            description={
-              weekData.data?.status === "READY"
-                ? "This week, as read from your worklogs."
-                : undefined
-            }
-          />
-          <CardBody>
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center gap-3 rounded-control border border-line-subtle bg-primary-subtle px-3.5 py-3">
-                <span
-                  aria-hidden
-                  className="grid size-9 shrink-0 place-items-center rounded-control bg-surface text-primary"
-                >
-                  <IconInsight size={20} />
-                </span>
-                <span className="min-w-0 text-sm text-content">
-                  <span className="tabular font-semibold">
-                    {coverageLabel(coverage, insight?.days_logged ?? 0)}
-                  </span>{" "}
-                  {coverageMetricLabel(coverage).toLowerCase()}, and{" "}
-                  <span className="tabular font-semibold">
-                    {formatInsightDuration(insight?.total_minutes ?? 0) || "0 hr"}
-                  </span>{" "}
-                  recorded.
-                </span>
-              </div>
-
-              {coverage && coverage.missingDates.length > 0 ? (
-                <p className="text-xs text-muted">
-                  Not yet filed:{" "}
-                  <span className="tabular text-content">
-                    {coverage.missingDates
-                      .map((d) => formatDayAs(d, { day: "numeric", month: "short" }))
-                      .join(", ")}
-                  </span>
-                </p>
-              ) : null}
-
-              <ButtonLink href="/instructor/worklog" className="w-full justify-center">
-                View my worklog
-              </ButtonLink>
+            The reference calls this AI Insight and fills it with praise. The
+            name is right and the contents are not: this product's insight is a
+            canonical reading of what was filed, so the panel states that —
+            counts and durations, no sentence grading the person. */}
+        <Card className="flex flex-col">
+          <div className="flex items-center justify-between gap-3 px-6 pb-2 pt-5">
+            <div className="flex items-center gap-2.5">
+              <IconInsight size={20} className="text-ref-primary" />
+              <h2 className="text-[1.05rem] font-bold tracking-tight text-ref-ink">AI Insight</h2>
             </div>
-          </CardBody>
+            <span className="rounded-ref-control border border-ref-line px-3 py-1.5 text-[0.82rem] font-medium text-ref-ink-2">
+              This Week
+            </span>
+          </div>
+
+          <div className="flex flex-1 flex-col gap-4 px-6 pb-6 pt-2">
+            <div className="flex gap-3 rounded-ref-card bg-ref-blue px-4 py-4">
+              <span aria-hidden className="mt-0.5 shrink-0 text-ref-primary">
+                <IconActivity size={20} />
+              </span>
+              <p className="text-[0.92rem] leading-relaxed text-ref-ink-2">
+                <span className="tabular font-bold text-ref-ink">
+                  {coverageLabel(coverage, insight?.days_logged ?? 0)}
+                </span>{" "}
+                {coverageMetricLabel(coverage).toLowerCase()} this week, and{" "}
+                <span className="tabular font-bold text-ref-ink">
+                  {formatInsightDuration(insight?.total_minutes ?? 0) || "0 hr"}
+                </span>{" "}
+                recorded.
+                {coverage && coverage.missingDates.length > 0 ? (
+                  <>
+                    {" "}Not yet filed:{" "}
+                    <span className="tabular text-ref-ink">
+                      {coverage.missingDates
+                        .map((d) => formatDayAs(d, { day: "numeric", month: "short" }))
+                        .join(", ")}
+                    </span>
+                    .
+                  </>
+                ) : null}
+              </p>
+            </div>
+
+            <ButtonLink href="/instructor/worklog" className="mt-auto w-full justify-center">
+              <IconReport size={20} />
+              View My Worklog
+              <IconChevronRight size={16} />
+            </ButtonLink>
+
+            <p className="text-center text-[0.82rem] text-ref-ink-3">
+              Track your work. Get insights from what you recorded.
+            </p>
+          </div>
         </Card>
       </div>
     </div>
   );
 }
+
+/** The reference cycles pastel chips down the activity list. */
+const ROW_CHIP = [
+  "bg-ref-primary-soft text-ref-primary",
+  "bg-ref-success-soft text-ref-success",
+  "bg-ref-warning-soft text-ref-warning",
+];

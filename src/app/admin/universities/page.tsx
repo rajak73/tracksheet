@@ -244,7 +244,7 @@ export default function AdminUniversitiesPage() {
 
   if (loading) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
         <PageHeader title="Universities" actions={actions} />
         <TableSkeleton cols={7} />
       </div>
@@ -252,7 +252,7 @@ export default function AdminUniversitiesPage() {
   }
   if (error) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
         <PageHeader title="Universities" actions={actions} />
         <ErrorState message="Unable to load universities" detail={error} onRetry={reload} />
       </div>
@@ -266,7 +266,7 @@ export default function AdminUniversitiesPage() {
   const isEmpty = data.total === 0 && !query.trim();
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader
         title="Universities"
         description="Overview of all universities."

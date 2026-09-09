@@ -33,7 +33,8 @@ import {
   IconClose,
   IconLock,
   IconMenu,
-  IconOverview,
+  IconInsight,
+  IconSearch,
   IconSettings,
   IconSignOut,
 } from "@/app/_components/icons";
@@ -136,7 +137,7 @@ export function AppShell({
             surface with navigation down its left edge instead of a dark chrome
             with a light document pinned to it. The colours come from the
             `sidebar-*` tokens; globals.css records why they moved. */}
-        <aside className="fixed inset-y-0 left-0 z-50 hidden w-60 border-r border-sidebar-border bg-sidebar-bg lg:flex lg:flex-col">
+        <aside className="fixed inset-y-0 left-0 z-50 hidden w-[var(--ref-sidebar-w)] border-r border-ref-line bg-ref-sidebar lg:flex lg:flex-col">
           <SidebarContent
             role={role}
             nav={nav}
@@ -163,7 +164,7 @@ export function AppShell({
           </div>
         ) : null}
 
-        <div className="lg:pl-60">
+        <div className="lg:pl-[var(--ref-sidebar-w)]">
           {/* ── Mobile only, deliberately ──────────────────────────────────
            * On a phone this bar earns its height: it carries the button that
            * opens the nav drawer, the wordmark, and the profile menu, none of
@@ -223,25 +224,45 @@ export function AppShell({
            * looks like it searches and does nothing is worse than an honest
            * gap. The bell, by contrast, is real — it is backed by the
            * notifications the product already sends. */}
-          <header className="sticky top-0 z-40 hidden border-b border-line bg-surface lg:block">
-            <div className="flex h-16 items-center gap-4 px-6 lg:px-8">
+          {/* ── The desktop top bar ──────────────────────────────────────
+           * Page identity on the left; search, notifications and the account on
+           * the right, in that order, at the reference's height.
+           *
+           * The search field is DELIBERATELY inert. The reference shows one and
+           * this product has no global search behind it, so it renders as a
+           * read-only control that submits nothing rather than as a box that
+           * looks like it searches and silently does not. Adding a search
+           * backend for visual parity would be inventing a feature. */}
+          <header className="sticky top-0 z-40 hidden border-b border-ref-line bg-ref-surface lg:block">
+            <div className="flex h-[5.6875rem] items-center gap-6 px-10">
               <div className="min-w-0 flex-1">
                 {shown ? (
                   <>
-                    {shown.breadcrumb ? (
-                      <div className="mb-0.5 text-xs text-muted">{shown.breadcrumb}</div>
-                    ) : null}
-                    <h1 className="truncate text-xl font-bold tracking-tight text-content">
+                    <h1 className="truncate text-[1.72rem] font-extrabold leading-tight tracking-tight text-ref-ink">
                       {shown.title}
                     </h1>
                     {shown.description ? (
-                      <p className="truncate text-[13px] text-muted">{shown.description}</p>
+                      <p className="truncate text-[0.94rem] leading-snug text-ref-ink-2">
+                        {shown.description}
+                      </p>
                     ) : null}
                   </>
                 ) : null}
               </div>
-              <div className="flex shrink-0 items-center gap-1">
+
+              <div className="flex shrink-0 items-center gap-4">
+                <div
+                  className="flex h-11 w-[16rem] items-center gap-2.5 rounded-full bg-ref-page px-4 text-ref-ink-3"
+                  aria-hidden
+                >
+                  <IconSearch size={20} />
+                  <span className="truncate text-[0.94rem]">Search anything...</span>
+                </div>
+
                 <NotificationBell placement="header" />
+
+                <span aria-hidden className="h-9 w-px bg-ref-line" />
+
                 <UserMenu userName={userName} role={role} account={account} tone="light" />
               </div>
             </div>
@@ -249,8 +270,20 @@ export function AppShell({
 
           <main
             id="main"
-            className="mx-auto w-full max-w-[96rem] px-4 py-6 sm:px-6 lg:px-8 lg:py-7"
+            /* Reference gutters: 40px either side, 28px above the first band. */
+            className="mx-auto w-full max-w-[104rem] px-4 py-6 sm:px-6 lg:px-10 lg:py-7"
           >
+            {/* ── The trail sits on the page, not in the bar ────────────────
+                The render puts it as the first row of the content area, below
+                the header's rule and above the first card — where a trail
+                reads as "how you got to this page". Stacked above the title
+                inside the bar it pushed the title down and made the drill-down
+                screens' top bar a line taller than every other screen's. */}
+            {shown?.breadcrumb ? (
+              <div className="mb-5 hidden text-[0.85rem] text-ref-ink-3 lg:block">
+                {shown.breadcrumb}
+              </div>
+            ) : null}
             <PageHeadingSlot.Provider value={publishHeading}>{children}</PageHeadingSlot.Provider>
           </main>
         </div>
@@ -370,6 +403,41 @@ function SignOutConfirm({ open, onClose }: { open: boolean; onClose: () => void 
   );
 }
 
+/**
+ * The EduLog mark: an open book, in the product's one blue.
+ *
+ * Drawn rather than imported, so the rail carries no runtime image request and
+ * the mark inherits `currentColor` like every other icon here.
+ */
+function BrandMark() {
+  return (
+    <svg width="38" height="38" viewBox="0 0 38 38" fill="none" aria-hidden>
+      <path
+        d="M4 8.5C4 7.4 4.9 6.5 6 6.5h9.2c2 0 3.8 1.3 3.8 3.2V31c0-1.6-1.6-2.8-3.5-2.8H6c-1.1 0-2-.9-2-2V8.5Z"
+        fill="currentColor"
+      />
+      <path
+        d="M34 8.5c0-1.1-.9-2-2-2h-9.2c-2 0-3.8 1.3-3.8 3.2V31c0-1.6 1.6-2.8 3.5-2.8H32c1.1 0 2-.9 2-2V8.5Z"
+        fill="currentColor"
+        opacity="0.62"
+      />
+    </svg>
+  );
+}
+
+/**
+ * The rail's footer copy, per role.
+ *
+ * The reference gives the instructor an insight line and the manager/admin a
+ * community line. Static, and deliberately so — it is a statement of intent,
+ * not a figure that could go stale.
+ */
+const FOOTER_BY_ROLE: Record<Role, { title: string; caption: string }> = {
+  INSTRUCTOR: { title: "AI insights\nfor greater impact", caption: "Track. Reflect. Grow." },
+  MANAGER: { title: "A more engaged\nteaching community", caption: "Track. Support. Grow." },
+  ADMIN: { title: "AI insights\nfor greater impact", caption: "Track. Reflect. Grow." },
+};
+
 function SidebarContent({
   role,
   nav,
@@ -387,20 +455,22 @@ function SidebarContent({
           the rail's foot and the title's baseline sit on one line across the
           whole screen. The product is NIAT — the reference's own brand is a
           mock and does not travel with its layout. */}
-      <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-sidebar-border px-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            aria-hidden
-            className="grid size-9 shrink-0 place-items-center rounded-control bg-primary text-inverted"
-          >
-            <IconOverview size={20} />
+      {/* ── The brand block ────────────────────────────────────────────
+          The reference runs the sidebar as ONE continuous surface: no rule
+          under the logo, and the product name sits over a small strapline
+          rather than over the role. Logo, wordmark and strapline are the three
+          things in it, at the reference's sizes. */}
+      <div className="flex shrink-0 items-center justify-between gap-2 px-6 pb-2 pt-7">
+        <div className="flex min-w-0 items-center gap-3">
+          <span aria-hidden className="shrink-0 text-ref-primary">
+            <BrandMark />
           </span>
           <span className="min-w-0">
-            <span className="font-display block truncate text-sm font-semibold tracking-tight text-sidebar-text">
-              NIAT
+            <span className="block truncate text-[1.35rem] font-extrabold leading-none tracking-tight text-ref-ink">
+              EduLog
             </span>
-            <span className="block truncate text-[11px] leading-tight text-sidebar-text-muted">
-              {ROLE_LABEL[role]}
+            <span className="mt-1 block truncate text-[0.7rem] leading-tight text-ref-ink-3">
+              For a brighter learning tomorrow
             </span>
           </span>
         </div>
@@ -408,54 +478,49 @@ function SidebarContent({
           <IconButton
             label="Close navigation"
             onClick={onClose}
-            className="-mr-2 text-sidebar-text-muted hover:bg-sidebar-hover-bg hover:text-sidebar-text"
+            className="-mr-2 text-ref-ink-3 hover:bg-ref-primary-soft hover:text-ref-primary"
           >
             <IconClose size={20} />
           </IconButton>
         ) : null}
       </div>
 
-      <nav aria-label="Main" className="flex-1 overflow-y-auto p-3">
+      <nav aria-label="Main" className="flex-1 overflow-y-auto px-4 pt-4">
         {GROUP_ORDER.map((group, groupIndex) => {
           const items = nav.filter((item) => item.group === group);
           if (items.length === 0) return null;
 
           return (
-            <ul
-              key={group}
-              className={
-                groupIndex > 0
-                  ? "mt-3 space-y-0.5 border-t border-sidebar-border pt-3"
-                  : "space-y-0.5"
-              }
-            >
+            <ul key={group} className={groupIndex > 0 ? "mt-2 space-y-1 pt-2" : "space-y-1"}>
               {items.map((item) => {
                 const Icon = item.icon;
-                const active =
-                  pathname === item.href || pathname.startsWith(`${item.href}/`);
+                const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
                 return (
-                  <li key={item.href}>
-                    {/* Selected is a soft blue wash, blue text and a short
-                        indicator bar at the leading edge — three quiet signals
-                        rather than one loud one. On a white rail an inverted
-                        pill would be the loudest object on the screen, which is
-                        not what "you are here" needs to be.
-
-                        The bar is drawn with a pseudo-element rather than a
-                        border so an unselected item is not one transparent
-                        border-width narrower than its neighbours. */}
+                  <li key={item.href} className="relative">
+                    {/* ── The selected row ────────────────────────────────
+                        A soft blue pill, blue icon and label, and a short blue
+                        bar pinned to the rail's own left edge — OUTSIDE the
+                        pill, which is where the reference puts it. Drawn as a
+                        sibling rather than a border so an unselected row is
+                        not a pixel narrower than its neighbours. */}
+                    {active ? (
+                      <span
+                        aria-hidden
+                        className="absolute left-[-1rem] top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-ref-primary"
+                      />
+                    ) : null}
                     <Link
                       href={item.href}
                       aria-current={active ? "page" : undefined}
-                      className={`relative flex items-center gap-3 rounded-control px-3 py-2.5 text-sm font-medium transition-colors ${
+                      className={`flex h-[3.1rem] items-center gap-3.5 rounded-ref-control px-3.5 text-[0.97rem] transition-colors ${
                         active
-                          ? "bg-sidebar-active-bg text-primary-text before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-sidebar-active-accent before:content-['']"
-                          : "text-sidebar-text hover:bg-sidebar-hover-bg"
+                          ? "bg-ref-primary-soft font-semibold text-ref-primary"
+                          : "font-medium text-ref-ink-2 hover:bg-ref-primary-soft/60 hover:text-ref-ink"
                       }`}
                     >
                       <Icon
                         size={20}
-                        className={`shrink-0 ${active ? "text-primary" : "text-sidebar-text-muted"}`}
+                        className={`shrink-0 ${active ? "text-ref-primary" : "text-ref-ink-3"}`}
                       />
                       <span className="truncate">{item.label}</span>
                     </Link>
@@ -466,6 +531,30 @@ function SidebarContent({
           );
         })}
       </nav>
+
+      {/* ── The rail's footer card ──────────────────────────────────────
+          Static supporting copy, exactly as the reference carries it: a soft
+          blue panel, a sparkle in a white bubble, two bold lines and a muted
+          caption. It states what the product is for; it is not a control and
+          nothing is wired behind it. */}
+      <div className="shrink-0 px-4 pb-6">
+        <div className="flex items-start gap-3 rounded-ref-panel bg-ref-primary-soft/70 px-4 py-4">
+          <span
+            aria-hidden
+            className="grid size-9 shrink-0 place-items-center rounded-full bg-white text-ref-primary shadow-ref-sm"
+          >
+            <IconInsight size={16} />
+          </span>
+          <span className="min-w-0">
+            <span className="block whitespace-pre-line text-[0.9rem] font-bold leading-snug text-ref-ink">
+              {FOOTER_BY_ROLE[role].title}
+            </span>
+            <span className="mt-1 block text-[0.75rem] text-ref-ink-3">
+              {FOOTER_BY_ROLE[role].caption}
+            </span>
+          </span>
+        </div>
+      </div>
 
       {/* The bell and the profile used to sit down here. They moved to the top
           bar, where "who am I, and what wants my attention" reads as one group
@@ -509,16 +598,18 @@ function UserMenu({
         <Avatar
           name={name}
           avatarUrl={account.profile?.avatarUrl ?? null}
-          size={light ? 34 : 28}
-          className={light ? "bg-primary-subtle text-primary-text" : "bg-white/20 text-white"}
+          size={light ? 44 : 28}
+          className={light ? "bg-ref-primary-soft text-ref-primary" : "bg-white/20 text-white"}
         />
         {light ? (
           <span className="hidden min-w-0 text-left sm:block">
-            <span className="block max-w-36 truncate text-sm font-semibold text-content">
+            <span className="block max-w-40 truncate text-[0.97rem] font-bold leading-tight text-ref-ink">
               {name}
             </span>
             {role ? (
-              <span className="block text-xs text-muted">{ROLE_LABEL[role]}</span>
+              <span className="block text-[0.82rem] leading-tight text-ref-ink-3">
+                {ROLE_LABEL[role]}
+              </span>
             ) : null}
           </span>
         ) : (

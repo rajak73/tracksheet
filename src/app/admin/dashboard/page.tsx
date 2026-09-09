@@ -62,6 +62,7 @@ import { formatDayAs, formatHours } from "@/app/_lib/format";
 import {
   IconAlert,
   IconCheck,
+  IconChevronRight,
   IconClock,
   IconSettings,
   IconUniversity,
@@ -211,7 +212,7 @@ export default function AdminDashboardPage() {
   if (error && !data) {
     return (
       <div>
-        <PageHeader title="Dashboard" />
+        <PageHeader title="Admin Dashboard" />
         <ErrorState message={error} onRetry={reload} />
       </div>
     );
@@ -222,7 +223,7 @@ export default function AdminDashboardPage() {
   return (
     <div>
       <PageHeader
-        title="Dashboard"
+        title="Admin Dashboard"
         description={`${formatDayAs(today, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${monthName} to date`}
       />
 
@@ -350,7 +351,7 @@ export default function AdminDashboardPage() {
         <div ref={chartCard}>
         <Card>
           <CardHeader
-            title="Submission overview"
+            title="Organization Overview"
             description="How many instructors recorded on each day."
           />
           <div className="px-5 pb-5">
@@ -377,7 +378,15 @@ export default function AdminDashboardPage() {
             stops being shared. */}
         <div style={rowHeight ? { height: rowHeight } : undefined}>
         <Card className="flex h-full flex-col">
-          <CardHeader title="Recent activity" description="The latest entries written." />
+          {/* ── Who has not filed, beside the chart ─────────────────────────
+              The render puts this list in the narrow right column and the
+              activity log in a full-width table below. This screen had the two
+              the other way round: a five-column table squeezed into a third of
+              the width, and a list of names running the whole page. */}
+          <CardHeader
+            title="Needs Attention"
+            description={`Instructors with nothing recorded for ${formatDayAs(today, { day: "numeric", month: "long" })}. Longest silent first.`}
+          />
           {/* A fixed box that scrolls, not a list that grows.
             *
             * Eight entries made this card taller than the chart beside it, so
@@ -391,27 +400,35 @@ export default function AdminDashboardPage() {
           <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">
             {loading && !data ? (
               <TableSkeleton rows={5} cols={1} />
-            ) : (data?.recent.length ?? 0) === 0 ? (
-              <EmptyState title="Nothing recorded yet" />
+            ) : (data?.outstanding.length ?? 0) === 0 ? (
+              <EmptyState
+                title="Everybody is up to date"
+                description="Every active instructor has recorded today."
+              />
             ) : (
               <ul className="divide-y divide-line">
-                {data!.recent.map((r) => (
-                  <li key={r.id} className="flex items-center gap-3 py-2.5">
-                    <Avatar name={r.name} avatarUrl={null} size={28} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm text-content">
-                        <span className="font-medium">{r.name}</span> recorded {r.label}
+                {data!.outstanding.map((p) => (
+                  <li key={p.instructorId} className="flex items-center gap-3 py-2.5">
+                    <Avatar name={p.name} avatarUrl={null} size={32} />
+                    <Link
+                      href={`/admin/instructors/${p.instructorId}/report`}
+                      className="min-w-0 flex-1 hover:underline"
+                    >
+                      <span className="block truncate text-sm font-medium text-content">
+                        {p.name}
                       </span>
-                      {/* When it was WRITTEN, and — only when they differ — the
-                          day it was written ABOUT. A backdated entry filed this
-                          morning is this morning's news, and saying so is the
-                          difference between the two dates being visible and
-                          being a discrepancy somebody has to notice. */}
+                      {/* Never, which is not the same as a long time ago — one
+                          is somebody who has stopped, the other is somebody who
+                          never started. */}
                       <span className="block truncate text-xs text-muted">
-                        {writtenAt(r.at)}
-                        {r.workDate !== r.at.slice(0, 10) ? ` · for ${shortDay(r.workDate)}` : ""}
+                        {p.lastRecordedOn
+                          ? `Last recorded ${shortDay(p.lastRecordedOn)}`
+                          : "Never recorded"}{" "}
+                        &middot; {p.universityName}
                       </span>
-                    </span>
+                    </Link>
+                    <Badge tone="warning">Pending</Badge>
+                    <IconChevronRight size={16} className="shrink-0 text-ref-ink-3" />
                   </li>
                 ))}
               </ul>
@@ -421,73 +438,63 @@ export default function AdminDashboardPage() {
         </div>
       </div>
 
-      {/* ── Who has not filed ─────────────────────────────────────────────── */}
+      {/* ── The log, full width ───────────────────────────────────────────
+          Where the render puts it: a table under the two panels, one row per
+          thing that was written.
+
+          Four columns, not the render's five. Its fifth is a Status — Success,
+          Warning, Info — and nothing in this payload carries one. A green
+          "Success" beside every row would be a badge this product invented
+          rather than read, so the column the log CAN fill takes its place: the
+          day the entry was written about. */}
       <Card className="mt-4">
         <CardHeader
-          title="Pending submissions"
-          description={`Instructors with nothing recorded for ${formatDayAs(today, { day: "numeric", month: "long" })}. Longest silent first.`}
+          title="Recent Operational Activity"
+          description="The latest worklogs written."
         />
 
         {loading && !data ? (
-          <TableSkeleton rows={5} cols={6} />
-        ) : (data?.outstanding.length ?? 0) === 0 ? (
-          <EmptyState
-            title="Everybody is up to date"
-            description="Every active instructor has recorded today."
-          />
+          <TableSkeleton rows={5} cols={4} />
+        ) : (data?.recent.length ?? 0) === 0 ? (
+          <EmptyState title="Nothing recorded yet" />
         ) : (
           <TableWrap
-            /* Bounded and scrolling, like the activity panel above it: the
-               table is as tall as the layout says, not as tall as the number of
-               people who have not filed. */
+            /* Bounded and scrolling: the table is as tall as the layout says,
+               not as tall as however busy the last hour happened to be. */
             maxHeight="22rem"
           >
-            <Table caption="Instructors with nothing recorded today, longest silent first.">
+            <Table caption="The most recent worklogs written across the organization.">
               <THead
                 columns={[
-                  { label: "Employee name" },
-                  { label: "Employee ID" },
-                  { label: "University" },
-                  { label: "Last submission" },
-                  { label: "Status" },
+                  { label: "Event" },
+                  { label: "Scope" },
+                  { label: "Recorded for" },
+                  { label: "Written at" },
                 ]}
               />
               <TBody>
-                {data!.outstanding.map((p) => (
-                  <TR key={p.instructorId}>
-                    <TD strong>
+                {data!.recent.map((r) => (
+                  <TR key={r.id}>
+                    {/* One sentence, not a verb glued to a constant. `label` is
+                        the literal 'Recorded work' the query selects, so this
+                        once rendered as "Arun recorded Recorded work". */}
+                    <TD strong>Worklog submitted</TD>
+                    <TD>
                       <span className="flex items-center gap-2">
-                        <Avatar name={p.name} avatarUrl={null} size={28} />
-                        <Link
-                          href={`/admin/instructors/${p.instructorId}/report`}
-                          className="truncate hover:underline"
-                        >
-                          {p.name}
-                        </Link>
+                        <Avatar name={r.name} avatarUrl={null} size={28} />
+                        <span className="truncate">{r.name}</span>
                       </span>
                     </TD>
                     <TD>
-                      <span className="tabular">{p.employeeCode ?? "—"}</span>
+                      <span className="tabular">{shortDay(r.workDate)}</span>
                     </TD>
-                    <TD>{p.universityName}</TD>
+                    {/* When it was WRITTEN, which is not always the day it is
+                        about. A backdated entry filed this morning is this
+                        morning's news, and keeping both columns is the
+                        difference between that being visible and being a
+                        discrepancy somebody has to notice. */}
                     <TD>
-                      {p.lastRecordedOn ? (
-                        <span className="tabular">
-                          {formatDayAs(p.lastRecordedOn, {
-                            day: "numeric",
-                            month: "short",
-                            year: "numeric",
-                          })}
-                        </span>
-                      ) : (
-                        /* Never, which is not the same as a long time ago —
-                           one is somebody who has stopped, the other is
-                           somebody who never started. */
-                        <span className="text-subtle">Never</span>
-                      )}
-                    </TD>
-                    <TD>
-                      <Badge tone="warning">Pending</Badge>
+                      <span className="tabular">{writtenAt(r.at)}</span>
                     </TD>
                   </TR>
                 ))}

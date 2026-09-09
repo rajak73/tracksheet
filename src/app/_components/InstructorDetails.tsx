@@ -35,6 +35,7 @@ import { useCallback, useMemo, useState } from "react";
 import {
   IconClock,
   IconDownload,
+  IconInsight,
   IconOverview,
   IconUniversity,
   IconUser,
@@ -62,6 +63,7 @@ import {
 } from "@/app/_components/ui";
 import {
   PeriodSummary,
+  summaryLines,
   coverageLabel,
   coverageMetricLabel,
   formatInsightDuration,
@@ -218,6 +220,17 @@ export function InstructorDetails({ instructor }: { instructor: DetailInstructor
   const daysLogged = scope === "DAY" ? 0 : ((served as ServedPeriod | null)?.insight?.days_logged ?? 0);
 
   const missing = coverage?.missingDates ?? [];
+
+  /* The heaviest few lines of the stored period insight, in the order the
+     aggregation already returns them. Nothing is re-ranked here. */
+  const topActivities = useMemo(() => {
+    const period = served as ServedPeriod | null;
+    if (scope === "DAY" || period?.status !== "READY") return [];
+    return summaryLines(period.insight?.items ?? [], scope === "MONTH" ? "MONTH" : "WEEK")
+      .filter((l) => l.minutes > 0)
+      .slice(0, 3);
+  }, [served, scope]);
+  const topMax = Math.max(1, ...topActivities.map((l) => l.minutes));
   /* "This Week" / "This Month" / "This Day" reads wrong on a period the reader
      has stepped away from, so the noun names the UNIT rather than claiming it
      is the current one. */
@@ -226,33 +239,28 @@ export function InstructorDetails({ instructor }: { instructor: DetailInstructor
   return (
     <div className="flex flex-col gap-5">
       {/* ── Who this is, and how their period went ───────────────────────
-          One row, as the reference draws it: the person on the left, the two
-          facts that place them in the organisation, then the period's two
-          figures on the right. They used to be a separate grid of metric cards
-          under this card, which put a rule and a gap between a name and the
-          numbers that belong to it.
-
-          Only fields the record actually holds. A manager the instructor has
-          not been assigned reads "Unassigned" rather than being hidden: null is
-          a real state an admin can act on. */}
+          One row, as the reference draws it: the person on the left, then the
+          two facts that place them in the organisation, then the period's two
+          figures — each block separated by a thin vertical rule rather than by
+          a gap alone. */}
       <Card>
-        <div className="flex flex-wrap items-center gap-x-8 gap-y-5 px-5 py-4">
+        <div className="flex flex-wrap items-center gap-y-5 px-6 py-5 [&>*+*]:border-l [&>*+*]:border-ref-line [&>*+*]:pl-7 [&>*]:pr-7">
           <div className="flex min-w-[15rem] flex-1 items-center gap-4">
             <Avatar
               name={instructor.user.name}
               avatarUrl={instructor.user.avatarUrl ?? null}
-              size={56}
+              size={68}
             />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="truncate text-lg font-semibold tracking-tight text-content">
+                <h2 className="truncate text-[1.35rem] font-extrabold tracking-tight text-ref-ink">
                   {instructor.user.name}
                 </h2>
-                <StatusPill status={instructor.user.isActive ? "ACTIVE" : "FORMER"} />
+                {!instructor.user.isActive ? <StatusPill status="FORMER" /> : null}
               </div>
-              <p className="text-sm text-muted">Instructor</p>
+              <p className="text-[0.88rem] text-ref-ink-2">Instructor</p>
               {instructor.employeeCode ? (
-                <p className="tabular mt-1 inline-block rounded-chip bg-sunken px-2 py-0.5 text-xs font-medium text-muted">
+                <p className="tabular mt-1.5 inline-block rounded-[0.4rem] bg-ref-page px-2.5 py-1 text-[0.78rem] font-semibold text-ref-ink-2">
                   {instructor.employeeCode}
                 </p>
               ) : null}
@@ -275,15 +283,16 @@ export function InstructorDetails({ instructor }: { instructor: DetailInstructor
             value={formatInsightDuration(recordedMinutes) || "0 hr"}
           />
 
-          {/* Two counts and a ring — never a score on its own. */}
-          <div className="flex items-center gap-3">
-            <CoverageRing coverage={coverage} size={44} />
+          <div className="flex items-center gap-3.5">
+            <CoverageRing coverage={coverage} size={52} showPercent={false} />
             <div>
-              <p className="text-xs font-medium text-muted">{coverageMetricLabel(coverage)}</p>
-              <p className="tabular text-base font-bold text-content">
+              <p className="text-[0.82rem] font-medium text-ref-ink-2">
+                {coverageMetricLabel(coverage)}
+              </p>
+              <p className="tabular text-[1.25rem] font-extrabold leading-tight text-ref-ink">
                 {coverageLabel(coverage, daysLogged)}
               </p>
-              <p className="text-xs text-muted">
+              <p className="text-[0.78rem] text-ref-ink-3">
                 {missing.length === 0
                   ? "nothing missing"
                   : missing.length === 1
@@ -294,9 +303,9 @@ export function InstructorDetails({ instructor }: { instructor: DetailInstructor
           </div>
         </div>
         {!instructor.user.isActive ? (
-          <div className="border-t border-line px-5 py-3 text-sm text-muted">
+          <div className="border-t border-ref-line px-6 py-3 text-[0.88rem] text-ref-ink-2">
             This person no longer has an active account. Their historical records are shown in
-            full \u2014 leaving the organisation does not remove work they already did.
+            full — leaving the organisation does not remove work they already did.
           </div>
         ) : null}
       </Card>
@@ -355,7 +364,11 @@ export function InstructorDetails({ instructor }: { instructor: DetailInstructor
       {/* ── The period, and the two panels beside it ──────────────────────
           The reference puts the summary in a wide left column with a narrow
           right rail carrying what needs doing about it. */}
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,2.1fr)_minmax(0,1fr)]">
+      {/* Column widths measured off 07-instructor-details: 632 / 400 / 285 of
+          the 1316-wide content area. The middle column used to be wider at the
+          summary's expense, which squeezed the activity table until its Time
+          column was clipped by the card's own edge. */}
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,0.98fr)_minmax(0,0.7fr)]">
         <div className="min-w-0">
           {view === "day" ? (
             <DayView
@@ -398,6 +411,80 @@ export function InstructorDetails({ instructor }: { instructor: DetailInstructor
               </CardBody>
             </Card>
           )}
+        </div>
+
+        {/* ── The reading, and what the period leaned on ─────────────────
+            The reference's centre column. Both halves come from the stored
+            canonical insight this page already read — no second request, and
+            nothing generated by opening the screen. */}
+        <div className="flex min-w-0 flex-col gap-5">
+          <Card>
+            <div className="flex items-center justify-between gap-3 px-6 pb-2 pt-5">
+              <div className="flex items-center gap-2.5">
+                <IconInsight size={20} className="text-ref-primary" />
+                <h2 className="text-[1.05rem] font-bold tracking-tight text-ref-ink">AI Insight</h2>
+              </div>
+              <span className="rounded-ref-control border border-ref-line px-3 py-1.5 text-[0.8rem] font-medium text-ref-ink-2">
+                {periodNoun}
+              </span>
+            </div>
+            <div className="px-6 pb-6 pt-2">
+              <div className="flex gap-3 rounded-ref-card bg-ref-blue px-4 py-4">
+                <span aria-hidden className="mt-0.5 shrink-0 text-ref-primary">
+                  <IconOverview size={20} />
+                </span>
+                <p className="text-[0.9rem] leading-relaxed text-ref-ink-2">
+                  <span className="tabular font-bold text-ref-ink">
+                    {coverageLabel(coverage, daysLogged)}
+                  </span>{" "}
+                  {coverageMetricLabel(coverage).toLowerCase()} with{" "}
+                  <span className="tabular font-bold text-ref-ink">
+                    {formatInsightDuration(recordedMinutes) || "0 hr"}
+                  </span>{" "}
+                  recorded.
+                </p>
+              </div>
+
+              {topActivities.length > 0 ? (
+                <>
+                  <p className="mt-5 text-[0.95rem] font-bold text-ref-ink">Top Activities</p>
+                  <ol className="mt-3 flex flex-col gap-3">
+                    {topActivities.map((line, i) => (
+                      <li key={`${line.head}-${i}`} className="flex items-center gap-3">
+                        <span className="tabular w-4 shrink-0 text-[0.85rem] text-ref-ink-3">
+                          {i + 1}
+                        </span>
+                        <span
+                          aria-hidden
+                          className={`grid size-8 shrink-0 place-items-center rounded-[0.4rem] ${TOP_CHIP[i % TOP_CHIP.length]}`}
+                        >
+                          <IconInsight size={16} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[0.88rem] font-semibold text-ref-ink">
+                            {line.head}
+                          </span>
+                          {/* A bar in proportion to the heaviest line, which is
+                              the order the aggregation already returns. */}
+                          <span className="mt-1 block h-1.5 w-full overflow-hidden rounded-full bg-ref-page">
+                            <span
+                              className={`block h-full rounded-full ${TOP_BAR[i % TOP_BAR.length]}`}
+                              style={{
+                                width: `${Math.max(6, Math.round((line.minutes / topMax) * 100))}%`,
+                              }}
+                            />
+                          </span>
+                        </span>
+                        <span className="tabular shrink-0 text-[0.88rem] font-bold text-ref-ink">
+                          {formatInsightDuration(line.minutes)}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              ) : null}
+            </div>
+          </Card>
         </div>
 
         <div className="flex min-w-0 flex-col gap-5">
@@ -536,16 +623,16 @@ function IdentityFact({
   value: string;
 }) {
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex items-center gap-3.5">
       <span
         aria-hidden
-        className="grid size-10 shrink-0 place-items-center rounded-control bg-primary-subtle text-primary"
+        className="grid size-11 shrink-0 place-items-center rounded-full bg-ref-primary-soft text-ref-primary"
       >
         {icon}
       </span>
       <div className="min-w-0">
-        <p className="text-xs font-medium text-muted">{label}</p>
-        <p className="truncate text-sm font-semibold text-content">{value}</p>
+        <p className="text-[0.82rem] font-medium text-ref-ink-2">{label}</p>
+        <p className="truncate text-[1rem] font-bold text-ref-ink">{value}</p>
       </div>
     </div>
   );
@@ -673,3 +760,11 @@ function DayView({
     </div>
   );
 }
+
+/** The reference cycles pastel chips and bars down Top Activities. */
+const TOP_CHIP = [
+  "bg-ref-primary-soft text-ref-primary",
+  "bg-ref-success-soft text-ref-success",
+  "bg-ref-purple-soft text-ref-purple",
+];
+const TOP_BAR = ["bg-ref-primary", "bg-ref-success", "bg-ref-purple"];

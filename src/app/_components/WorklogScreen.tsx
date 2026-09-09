@@ -476,6 +476,17 @@ export function WorklogScreen({
         : formatDayAs(at, { month: "long", year: "numeric" });
 
   /**
+   * The same period, short enough for the filter bar.
+   *
+   * A day spelled out as "Wednesday, 9 September 2026" is 130px wider than the
+   * render's date pill, and those 130px were what pushed Export off the row
+   * onto a line of its own. `periodLabel` is left exactly as it was because it
+   * also names the period inside the CSV, whose column contract is fixed.
+   */
+  const periodLabelShort =
+    view === "day" ? formatDayAs(at, { day: "numeric", month: "short", year: "numeric" }) : periodLabel;
+
+  /**
    * Rows to a downloaded file.
    *
    * Quoted defensively: a remark is free text and will eventually contain a
@@ -761,13 +772,20 @@ export function WorklogScreen({
           )
         }
       >
-          <div className="min-w-[14rem] flex-1">
-            <SearchInput
-              label="Search instructors"
-              value={search}
-              onChange={setSearch}
-              placeholder="Search by name or ID"
-            />
+          {/* ── Labelled, like everything beside it ──────────────────────
+              `SearchInput` carries an `aria-label` and draws nothing, so in a
+              row of `Field`s this box lined its INPUT up with their LABELS and
+              left the whole bar sitting a step out of true. The render labels
+              this control the same as the rest of them. */}
+          <div className="min-w-[14rem] max-w-[20rem] flex-1">
+            <Field label="Search Instructors">
+              <SearchInput
+                label="Search instructors"
+                value={search}
+                onChange={setSearch}
+                placeholder="Search by name, email or ID..."
+              />
+            </Field>
           </div>
 
           {/* ── Organisation, for a network view only ─────────────────────
@@ -822,6 +840,9 @@ export function WorklogScreen({
           <Field label="Period">
             <SegmentedTabs
               label="Period"
+              /* 44px, so it matches the inputs beside it rather than being the
+                 tallest thing in the row. */
+              size="sm"
               value={view}
               onChange={setView}
               options={[
@@ -860,8 +881,8 @@ export function WorklogScreen({
               <Button size="sm" variant="ghost" aria-label={`Previous ${view}`} onClick={() => step(-1)}>
                 ←
               </Button>
-              <span className="min-w-[11rem] text-center text-sm font-semibold text-content">
-                {periodLabel}
+              <span className="min-w-[9rem] text-center text-sm font-semibold text-content">
+                {periodLabelShort}
               </span>
               <Button size="sm" variant="ghost" aria-label={`Next ${view}`} onClick={() => step(1)}>
                 →
@@ -920,31 +941,35 @@ export function WorklogScreen({
            * of twelve hundred" for a filter that matched four hundred. */}
           <SummaryStrip>
             <StripStat
-              icon={<IconUsers size={20} />}
+              icon={<IconUsers size={24} />}
               chip="primary"
-              value={`Showing ${data.total} of ${data.rosterTotal}`}
+              value={scope === "organization" ? `Showing ${data.total} of ${data.rosterTotal}` : data.total}
               label={data.rosterTotal === 1 ? "instructor" : "instructors"}
+              sublabel={scope === "organization" ? undefined : "Across your team"}
             />
 
             {insightScope === "DAY" ? null : (
               <>
                 <StripStat
-                  icon={<IconCheck size={20} />}
+                  icon={<IconCheck size={24} />}
                   chip="success"
                   value={rosterCoverage.COMPLETE}
                   label="complete coverage"
+                  sublabel="Submitted all worklogs"
                 />
                 <StripStat
-                  icon={<IconAlert size={20} />}
+                  icon={<IconAlert size={24} />}
                   chip={rosterCoverage.MISSING > 0 ? "warning" : "neutral"}
                   value={rosterCoverage.MISSING}
                   label="missing worklogs"
+                  sublabel="Need follow up"
                 />
                 <StripStat
-                  icon={<IconSettings size={20} />}
+                  icon={<IconSettings size={24} />}
                   chip="neutral"
                   value={rosterCoverage.UNKNOWN}
                   label="schedule not configured"
+                  sublabel="Not yet set up"
                 />
               </>
             )}

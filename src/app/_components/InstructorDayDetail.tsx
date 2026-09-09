@@ -49,8 +49,10 @@ import type { DayRow } from "@/domain/worklog-day-rows";
 import {
   IconClock,
   IconDeliverable,
+  IconInsight,
   IconOverview,
 } from "@/app/_components/icons";
+import { HeroIllustration } from "@/app/_components/HeroIllustration";
 
 export function InstructorDayDetail({
   instructorId,
@@ -215,18 +217,38 @@ export function InstructorDayDetail({
           )}
         </Card>
 
-        {/* ── What was read from it ─────────────────────────────────────── */}
-        <Card>
-          <CardHeader title="AI Insight" />
-          <CardBody>
-            <DayInsightCell
-              instructorId={instructorId}
-              scope="DAY"
-              from={date}
-              to={date}
-              initial={null}
+        {/* ── What was read from it ───────────────────────────────────────
+            The same panel the Week and Month screens draw: the lamp beside the
+            title, the period on the right, the reading on a soft blue ground,
+            and the illustration flush to the bottom edge. This card used to be
+            a bare heading over an unstyled list, so the one view that opens on
+            a single day looked like a different product from the two beside
+            it. */}
+        <Card className="flex flex-col">
+          <div className="flex items-center justify-between gap-3 px-6 pb-2 pt-5">
+            <div className="flex items-center gap-2.5">
+              <IconInsight size={20} className="text-ref-primary" />
+              <h2 className="text-[1.05rem] font-bold tracking-tight text-ref-ink">AI Insight</h2>
+            </div>
+            <span className="rounded-ref-control border border-ref-line px-3 py-1.5 text-[0.82rem] font-medium text-ref-ink-2">
+              Today
+            </span>
+          </div>
+          <div className="flex flex-1 flex-col gap-4 px-6 pb-6 pt-2">
+            <div className="rounded-ref-card bg-ref-blue px-4 py-4 text-[0.92rem] leading-relaxed text-ref-ink-2">
+              <DayInsightCell
+                instructorId={instructorId}
+                scope="DAY"
+                from={date}
+                to={date}
+                initial={null}
+              />
+            </div>
+            <HeroIllustration
+              variant="panel"
+              className="-mx-6 -mb-6 mt-auto hidden h-auto w-[calc(100%+3rem)] max-w-none select-none rounded-b-ref-card object-cover object-bottom xl:block"
             />
-          </CardBody>
+          </div>
         </Card>
       </div>
 

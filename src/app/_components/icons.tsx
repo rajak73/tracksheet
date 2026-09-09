@@ -19,8 +19,15 @@
 import type { SVGProps } from "react";
 
 export type IconProps = Omit<SVGProps<SVGSVGElement>, "children"> & {
-  /** 16 for inline/table use, 20 for navigation and buttons, 24 for empty states. */
-  size?: 16 | 20 | 24;
+  /**
+   * 16 for inline/table use, 20 for navigation and buttons, 24 for empty states,
+   * 28 for a dashboard's headline metric chip.
+   *
+   * A fixed scale rather than a free number: an icon set whose sizes are chosen
+   * per call site stops being a set. 28 was added for the manager dashboard's
+   * 76px metric chips, where 24 reads undersized; nothing else uses it.
+   */
+  size?: 16 | 20 | 24 | 28;
 };
 
 function Icon({ size = 16, children, ...props }: IconProps & { children: React.ReactNode }) {

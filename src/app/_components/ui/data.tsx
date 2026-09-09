@@ -30,12 +30,21 @@ import type { Tone } from "@/app/_components/ui/status";
  * "Total Hours" card is not green because anything is healthy. Mixing the two
  * is how a dashboard ends up looking like an alarm panel.
  */
+/**
+ * The reference's pastel icon bubbles.
+ *
+ * Circular, 52px, a soft tint behind a saturated glyph. The renders use them
+ * consistently by MEANING — blue for time and people, green for complete,
+ * purple for AI and the month, orange for attention, red for missing — so the
+ * mapping lives here once rather than being re-chosen per card.
+ */
 const CHIP: Record<string, string> = {
-  primary: "bg-primary-subtle text-primary",
-  success: "bg-success-subtle text-success-text",
-  warning: "bg-warning-subtle text-warning-text",
-  danger: "bg-danger-subtle text-danger-text",
-  neutral: "bg-sunken text-muted",
+  primary: "bg-ref-primary-soft text-ref-primary",
+  success: "bg-ref-success-soft text-ref-success",
+  warning: "bg-ref-warning-soft text-ref-warning",
+  danger: "bg-ref-danger-soft text-ref-danger",
+  purple: "bg-ref-purple-soft text-ref-purple",
+  neutral: "bg-ref-page text-ref-ink-3",
 };
 
 export type ChipTone = keyof typeof CHIP;
@@ -53,6 +62,7 @@ export function StatTile({
   emphasis = false,
   icon,
   chip = "primary",
+  size = "md",
   badge,
   badgeTone = "success",
   trailing,
@@ -70,6 +80,16 @@ export function StatTile({
   /** A 20px icon. Rendered in a soft tinted chip to the left of the figure. */
   icon?: ReactNode;
   chip?: ChipTone;
+  /**
+   * How large the chip and the figure are drawn.
+   *
+   * `md` is every existing caller and is unchanged. `lg` is the manager
+   * dashboard's headline row, where the render draws a 76px chip beside a
+   * ~37px figure rather than the 52px/26px pair the denser stat rows use.
+   * Added as an opt-in rather than by moving the defaults, so no other screen
+   * shifts by a pixel.
+   */
+  size?: "md" | "lg";
   /** A short figure at the top right — "93%", "↑ 12%". */
   badge?: string;
   badgeTone?: Tone;
@@ -88,11 +108,20 @@ export function StatTile({
    * size and tone alone.
    */
   return (
-    <div className="flex items-start gap-3.5 rounded-card border border-line bg-surface p-4 shadow-card">
+    <div
+      className={cx(
+        "flex items-center rounded-ref-card border border-ref-line bg-ref-surface shadow-ref",
+        size === "lg" ? "gap-[1.375rem] px-[1.3rem] py-[1.05rem]" : "gap-4 px-5 py-5",
+      )}
+    >
       {icon ? (
         <span
           aria-hidden
-          className={cx("grid size-11 shrink-0 place-items-center rounded-control", CHIP[chip])}
+          className={cx(
+            "grid shrink-0 place-items-center rounded-full",
+            size === "lg" ? "size-[4.75rem]" : "size-[3.25rem]",
+            CHIP[chip],
+          )}
         >
           {icon}
         </span>
@@ -100,7 +129,14 @@ export function StatTile({
 
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-start justify-between gap-2">
-          <p className="truncate text-[13px] font-medium text-muted">{label}</p>
+          <p
+            className={cx(
+              "truncate font-medium text-ref-ink-2",
+              size === "lg" ? "text-[0.98rem]" : "text-[0.92rem]",
+            )}
+          >
+            {label}
+          </p>
           {badge ? (
             <span
               className={cx(
@@ -121,9 +157,10 @@ export function StatTile({
 
         <p
           className={cx(
-            "tabular mt-0.5 font-bold tracking-tight",
-            emphasis ? "text-2xl" : "text-xl",
-            value === null ? "text-subtle" : TONE_TEXT[tone],
+            "tabular mt-0.5 font-extrabold tracking-tight",
+            size === "lg" ? "text-[2.3rem] leading-none" : "leading-tight",
+            size === "lg" ? "" : emphasis ? "text-[1.85rem]" : "text-[1.6rem]",
+            value === null ? "text-ref-ink-3" : tone === "neutral" ? "text-ref-ink" : TONE_TEXT[tone],
           )}
         >
           {value === null ? (
@@ -151,8 +188,8 @@ export function StatTile({
 
         {status || timeframe || hint ? (
           <div className="mt-auto pt-1.5">
-            {status ? <p className="text-xs font-medium text-content">{status}</p> : null}
-            {hint ? <p className="text-xs text-muted">{hint}</p> : null}
+            {status ? <p className="text-[0.8rem] font-medium text-ref-ink">{status}</p> : null}
+            {hint ? <p className="text-[0.8rem] text-ref-ink-3">{hint}</p> : null}
             {timeframe ? <p className="mt-0.5 text-xs text-subtle">{timeframe}</p> : null}
           </div>
         ) : null}
@@ -248,7 +285,9 @@ export function DescriptionList({
  */
 export function SummaryStrip({ children }: { children: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-8 gap-y-3 rounded-card border border-line bg-surface px-4 py-3.5 shadow-card">
+    /* The reference strip: one wide white band, generous groups, thin vertical
+       rules between them rather than gaps alone. */
+    <div className="flex flex-wrap items-center gap-y-4 rounded-ref-card border border-ref-line bg-ref-surface px-6 py-5 shadow-ref [&>*+*]:border-l [&>*+*]:border-ref-line [&>*+*]:pl-8 [&>*]:pr-8">
       {children}
     </div>
   );
@@ -260,23 +299,31 @@ export function StripStat({
   chip = "primary",
   value,
   label,
+  sublabel,
 }: {
   icon: ReactNode;
   chip?: ChipTone;
   value: ReactNode;
   label: string;
+  /** The reference's third line — "Across your team", "Need follow up". */
+  sublabel?: string;
 }) {
   return (
-    <div className="flex items-center gap-2.5">
+    <div className="flex items-center gap-3.5">
       <span
         aria-hidden
-        className={cx("grid size-9 shrink-0 place-items-center rounded-control", CHIP[chip])}
+        className={cx("grid size-[3.25rem] shrink-0 place-items-center rounded-full", CHIP[chip])}
       >
         {icon}
       </span>
-      <span className="text-sm">
-        <span className="tabular block font-bold text-content">{value}</span>
-        <span className="block text-xs text-muted">{label}</span>
+      <span>
+        <span className="tabular block text-[1.5rem] font-extrabold leading-tight text-ref-ink">
+          {value}
+        </span>
+        <span className="block text-[0.85rem] leading-tight text-ref-ink-2">{label}</span>
+        {sublabel ? (
+          <span className="block text-[0.75rem] leading-tight text-ref-ink-3">{sublabel}</span>
+        ) : null}
       </span>
     </div>
   );

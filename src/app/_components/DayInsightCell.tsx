@@ -242,7 +242,7 @@ export function DayInsightCell({
               a day that was written, and the words are what it is. */}
           <p className="text-sm leading-snug text-content">{d.raw_text}</p>
           <span className="block text-xs text-subtle">
-            {structural ? "Couldn’t structure this entry" : "Couldn’t reach the reader"}
+            {structural ? "Insight unavailable for this entry" : "Insight unavailable"}
           </span>
           {canGenerate ? (
             <button
@@ -312,7 +312,7 @@ export function DayInsightCell({
   return (
     <div className="min-w-[10rem] space-y-1">
       <span className={failed ? "block text-sm text-danger-text" : "block text-sm text-subtle"}>
-        {failed ? "Could not be read" : "Pending"}
+        {failed ? "Insight unavailable" : "Pending"}
       </span>
       {canGenerate && instructorId ? (
         <button

@@ -1,42 +1,44 @@
 "use client";
 
 /**
- * The manager's dashboard: is my team writing their work down, and how much.
+ * The manager's dashboard: is my team writing their work down, and on what.
  *
  * ── The shape, and why it is this shape ───────────────────────────────────
- * Four figures, then today's picture beside the month's, then the roster. It
- * answers in that order because that is the order the questions arrive: how
- * many people, how many wrote today, how many did not, how much work in total —
- * then who, specifically, and when they last did.
+ * Four figures, then who needs chasing beside what the team actually worked on,
+ * then the roster. It answers in that order because that is the order the
+ * questions arrive: how many people, how many are in, how many are not, how
+ * much work — then WHO specifically, then WHAT the week was spent on, then the
+ * whole roster in one table.
+ *
+ * ── The week, not the month ───────────────────────────────────────────────
+ * Every figure here is about the CURRENT WEEK. The month view, the day/week/
+ * month stepper and the CSV export all live on `/manager/worklog`, in fuller
+ * form; a dashboard that reproduced them would be a second copy to keep in
+ * step. What this page adds is the two readings that sheet cannot give at a
+ * glance: who is behind, and where the hours went.
+ *
+ * ── Two reads, both already authorised, neither generative ────────────────
+ * `/api/manager/worklog` gives the roster, the coverage and the hours.
+ * `/api/manager/worklog/insights` gives whatever weekly insight each person
+ * ALREADY has — it reads stored rows and calls no model on any path, which is
+ * what lets a roster of twelve hundred people render without starting twelve
+ * hundred generations. Team Focus is those stored lines added up here.
+ *
+ * Both narrow to this manager's own roster on the server, from the session.
+ * There is no id this page could send to widen either one.
  *
  * ── "Pending" is not an approval ──────────────────────────────────────────
  * There IS an approval concept in this product — a submission written outside
  * the university's hours waits for a manager's decision — and it is NOT what
- * this page means by pending. Here pending is simply: today is a working day
- * for this person and they have not recorded it yet. Approvals live on
- * `/manager/worklog`, where the decision can actually be taken.
- *
- * ── One fetch per month, and everything derived from it ───────────────────
- * Every figure on this page comes from `/api/manager/worklog` over the calendar
- * month, plus the same call for the month before it. Nothing is added up twice
- * from two sources: the KPI row, the chart, the pending list and the table are
- * four readings of one payload, so they cannot disagree with each other the way
- * two endpoints eventually would.
- *
- * ── What is deliberately NOT here ─────────────────────────────────────────
- * The Day/Week/Month roster grid, the period stepper and the CSV export. All
- * three already exist on `/manager/worklog`, in fuller form, with the per
- * activity detail this page's status column only summarises. A dashboard that
- * reproduced them would be a second copy to keep in step.
+ * this page means by a missing worklog. Here missing is simply: the week
+ * expected a day from this person and they have not recorded it. Approvals
+ * live on `/manager/worklog`, where the decision can actually be taken.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { useCallback, useMemo } from "react";
 import {
-  Badge,
+  ButtonLink,
   Card,
-  CardHeader,
-  EmptyState,
   ErrorState,
   PageHeader,
   StatGridSkeleton,
@@ -49,637 +51,525 @@ import {
   THead,
   TR,
 } from "@/app/_components/ui";
-import { TrendLine, type TrendPoint } from "@/app/_components/charts";
-
-/**
- * The chart's drawing height, which sets how tall this row is.
- *
- * The panel beside it no longer repeats this number — it stretches to whatever
- * the row turns out to be, which is the only way the two stay level when the
- * card headers are different heights. See the panel's own note.
- */
-const PANEL_BODY_PX = 150;
 import { Avatar } from "@/app/_components/AccountDialogs";
 import { apiGet, useLoad } from "@/app/_lib/api";
-import { useQueryState } from "@/app/_lib/query-state";
 import { useUniversityToday } from "@/app/_lib/zone";
-import { formatDayAs, formatHours } from "@/app/_lib/format";
+import { formatDayAs } from "@/app/_lib/format";
 import {
+  IconActivity,
   IconAlert,
+  IconAnalytics,
+  IconCalendar,
   IconCheck,
+  IconChevronRight,
   IconClock,
+  IconLearning,
+  IconOverview,
+  IconReport,
   IconUsers,
 } from "@/app/_components/icons";
 import type { Coverage, CoverageState } from "@/domain/worklog-coverage";
-import { coverageLabel } from "@/app/_components/PeriodSummary";
+import { coverageState } from "@/domain/worklog-coverage";
+import { formatInsightDuration } from "@/app/_components/PeriodSummary";
+import type { InsightItem } from "@/app/_components/DayInsightCell";
+import { weekOf } from "@/domain/periods";
 
 /* ── Shapes ───────────────────────────────────────────────────────────────── */
-
-type DayCell = {
-  date: string;
-  hours: number;
-  activityCount: number;
-  isWorkingDay: boolean;
-  capacityHours: number;
-  status: "complete" | "partial" | "missing" | "off";
-};
 
 type Row = {
   instructorId: string;
   name: string;
   avatarUrl: string | null;
   employeeCode: string | null;
-  totalHours: number;
-  activityCount: number;
-  days: DayCell[];
+  /** What people actually wrote down — the figure the sheet's hours column shows. */
+  recordedMinutes: number;
+  /** When they last wrote a day in this range, or null if they wrote none. */
+  lastRecordedAt: string | null;
 };
 
 type Worklog = {
   period: { from: string; to: string };
   /** Everyone on the roster, including anyone with nothing in this window. */
   rosterTotal: number;
-  summary: {
-    instructors: number;
-    submitted: number;
-    missing: number;
-    totalHours: number;
-    totalActivities: number;
-  };
   instructors: Row[];
-  /* Already in the response this page fetches — `all=1` returns coverage for
-     every row it returns, and the tally over the whole matching roster. No
-     second request, and no arithmetic of this page's own: these are the same
-     figures the roster sheet and the instructor's own screen print. */
+  /* Already in the response — `all=1` returns coverage for every row it returns
+     and the tally over the whole matching roster. No second request, and no
+     arithmetic of this page's own: these are the same figures the roster sheet
+     and the instructor's own screen print. */
   coverage: Record<string, Coverage | null>;
   coverageTally: Record<CoverageState, number>;
 };
 
-/* ── Dates ────────────────────────────────────────────────────────────────── */
+/** What the read-only bulk insight endpoint answers with, per instructor. */
+type ServedWeek = {
+  status: "READY" | "PENDING" | "FAILED" | "EMPTY";
+  insight: { items?: InsightItem[] | null; total_minutes?: number | null } | null;
+};
 
-/* The CALENDAR month, not the whole-week month the roster grid uses. This page
- * plots a point per day and names the axis by date, so a column belonging to
- * the previous month would be a day of the wrong month sitting under a heading
- * that names this one. */
-function monthBounds(iso: string): { from: string; to: string } {
-  const [y, m] = [Number(iso.slice(0, 4)), Number(iso.slice(5, 7))];
-  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  return { from: `${iso.slice(0, 7)}-01`, to: `${iso.slice(0, 7)}-${String(last).padStart(2, "0")}` };
-}
+type Insights = { insights: Record<string, ServedWeek | undefined> };
 
-function previousMonthOf(iso: string): string {
-  const [y, m] = [Number(iso.slice(0, 4)), Number(iso.slice(5, 7))];
-  const d = new Date(Date.UTC(y, m - 2, 1));
-  return d.toISOString().slice(0, 10);
-}
-
-function datesBetween(from: string, to: string): string[] {
-  const out: string[] = [];
-  for (let d = new Date(`${from}T00:00:00.000Z`); d.toISOString().slice(0, 10) <= to; ) {
-    out.push(d.toISOString().slice(0, 10));
-    d = new Date(d.getTime() + 86_400_000);
-  }
-  return out;
-}
-
-/* ── Reading one day ──────────────────────────────────────────────────────── */
-
-const cellOn = (row: Row, date: string): DayCell | null =>
-  row.days.find((d) => d.date === date) ?? null;
-
-/** Did they write anything down? `complete` and `partial` both did. */
-const recorded = (cell: DayCell | null): boolean =>
-  cell !== null && (cell.status === "complete" || cell.status === "partial");
+/* ── Reference decoration ─────────────────────────────────────────────────── */
 
 /**
- * Are they late, or is it simply not their working day?
+ * The pastel chip a Team Focus line carries.
  *
- * `off` is a Sunday or a holiday and must not count as pending — a roster shown
- * as "16 pending" every weekend teaches the reader to ignore the figure.
+ * Cycled with the rank, exactly as the period tables cycle theirs. These
+ * activity names come out of the extraction and are not a fixed vocabulary, so
+ * an icon here cannot claim to MEAN teaching or preparation the way the
+ * render's fixed five do — it is decoration that makes the list scannable.
  */
-const owing = (cell: DayCell | null): boolean => cell !== null && cell.status === "missing";
+const FOCUS_CHIP = [
+  "bg-ref-primary-soft text-ref-primary",
+  "bg-ref-success-soft text-ref-success",
+  "bg-ref-purple-soft text-ref-purple",
+  "bg-ref-warning-soft text-ref-warning",
+  "bg-ref-danger-soft text-ref-danger",
+];
+const FOCUS_ICON = [IconLearning, IconUsers, IconReport, IconCalendar, IconAnalytics];
 
-/** The last day in the window they recorded on, or null if they never did. */
-function lastRecorded(row: Row): string | null {
-  for (let i = row.days.length - 1; i >= 0; i -= 1) {
-    if (recorded(row.days[i]!)) return row.days[i]!.date;
-  }
-  return null;
-}
+/** How many rows each panel draws, matching the render. */
+const ATTENTION_ROWS = 3;
+const FOCUS_ROWS = 5;
+const ACTIVITY_ROWS = 5;
 
 /* ── The page ─────────────────────────────────────────────────────────────── */
 
 export default function ManagerDashboardPage() {
   const today = useUniversityToday();
 
-  /* Search and sort are on the URL, so a refresh comes back to the same roster
-   * and the view can be sent to somebody. See `useQueryState`. */
-  const [q, setQ] = useQueryState({ search: "", sort: "name" });
-  const search = q.search;
-  const sort = (["name", "hours-desc", "hours-asc"].includes(q.sort) ? q.sort : "name") as
-    | "name"
-    | "hours-desc"
-    | "hours-asc";
+  /* The product's week everywhere: Monday to Sunday, from the one helper that
+     decides it. A dashboard with its own idea of where a week starts would
+     disagree with the sheet it links to. */
+  const week = useMemo(() => weekOf(today), [today]);
+  const from = week[0]!;
+  const to = week[week.length - 1]!;
 
-
-  /* ── The pending card is exactly as tall as the chart card ──────────────
-   * Both sit in one grid row, and a grid row is as tall as its tallest item —
-   * so whichever card grows decides for both. Left alone, the pending list won:
-   * fifteen names made the row tall and left the chart floating above several
-   * hundred pixels of nothing.
-   *
-   * Capping the list at the chart's DRAWING height did not fix it either. The
-   * two card headers are not the same height, so a body capped to the same
-   * number still left a gap under one of them.
-   *
-   * So the chart card is measured and the pending card is told to be that, and
-   * its body takes whatever is left after its own header. Measured rather than
-   * calculated because the only thing that reliably knows how tall a card is,
-   * with its header wrapped to however many lines today's text needs, is the
-   * card. `ResizeObserver` re-answers it when the window changes.
-   *
-   * Zero until the first measurement, which reads as "no constraint" — the card
-   * renders at its natural height for one frame rather than collapsing. */
-  const chartCard = useRef<HTMLDivElement>(null);
-  const [rowHeight, setRowHeight] = useState(0);
-
-  useEffect(() => {
-    const el = chartCard.current;
-    if (!el) return;
-    const observer = new ResizeObserver(([entry]) => {
-      setRowHeight(entry?.contentRect.height ?? 0);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  const thisMonth = useMemo(() => monthBounds(today), [today]);
-  const lastMonth = useMemo(() => monthBounds(previousMonthOf(today)), [today]);
-
-  /* ── `all=1&rows=cells`, and what each half of that is for ──────────────
-   *
-   * `all=1` because this page is not a list: every figure on it is counted
-   * across the whole roster — how many submitted today, how many are owing, how
-   * many submissions on each day of the month. A page of fifty would answer
-   * every one of those questions wrongly, and quietly.
-   *
-   * `rows=cells` because none of that arithmetic reads a single sentence
-   * anybody wrote. Without it this request carried every person's every filed
-   * day, with its deliverable and its remark, for two months, so that the page
-   * could count how many days had one. The day cells and the totals are what it
-   * uses, and they are all it now asks for.
-   */
-  const loadThis = useCallback(
+  const loadRoster = useCallback(
     () =>
       apiGet<Worklog>(
-        `/api/manager/worklog?from=${thisMonth.from}&to=${thisMonth.to}&all=1&rows=cells`,
+        `/api/manager/worklog?from=${from}&to=${to}&all=1&rows=cells`,
         "Could not load your team.",
       ),
-    [thisMonth.from, thisMonth.to],
+    [from, to],
   );
-  const current = useLoad(loadThis, `mgr-month:${thisMonth.from}`);
+  const roster = useLoad(loadRoster, `mgr-week:${from}`);
 
-  /* The month before, for the dashed line and the hours comparison. Its failure
-   * is not this page's failure: a dashboard that refuses to render because it
-   * could not fetch LAST month would be worse than one drawn without the
-   * comparison, so this is read defensively everywhere below. */
-  const loadPrev = useCallback(
+  /* Whatever weekly insight the roster ALREADY has. Read-only by construction:
+     this endpoint calls no model on any path, so opening the dashboard cannot
+     start a generation for anybody. A person with no stored week simply
+     contributes nothing to the totals below, which is the honest answer. */
+  const loadInsights = useCallback(
     () =>
-      apiGet<Worklog>(
-        `/api/manager/worklog?from=${lastMonth.from}&to=${lastMonth.to}&all=1&rows=cells`,
-        "Could not load last month.",
-      ),
-    [lastMonth.from, lastMonth.to],
+      apiGet<Insights>(
+        `/api/manager/worklog/insights?scope=WEEK&from=${from}&to=${to}`,
+        "Could not read this week's insights.",
+      ).catch(() => ({ insights: {} }) as Insights),
+    [from, to],
   );
-  const previous = useLoad(loadPrev, `mgr-month:${lastMonth.from}`);
+  const insightData = useLoad(loadInsights, `mgr-week-insights:${from}`);
 
-  /* Memoised because `?? []` is a fresh array on every render, and four memos
-   * below depend on it — without this they would all recompute continuously. */
-  const rows = useMemo(() => current.data?.instructors ?? [], [current.data]);
+  const rows = useMemo(() => roster.data?.instructors ?? [], [roster.data]);
+  const coverage = useMemo(() => roster.data?.coverage ?? {}, [roster.data]);
+  const insights = useMemo(() => insightData.data?.insights ?? {}, [insightData.data]);
 
-  /** Today, per person. */
+  /* ── The four figures ───────────────────────────────────────────────────
+   * Every one of them is read from the payload rather than counted here.
+   * `coverageTally` is computed server-side over the WHOLE matching roster, so
+   * it does not change when the page size does. */
+  const tally = roster.data?.coverageTally ?? null;
+  const teamHours = useMemo(
+    () => rows.reduce((n, r) => n + (r.recordedMinutes ?? 0), 0),
+    [rows],
+  );
 
-  /**
-   * Submissions per day, this month against last.
-   *
-   * A day in the future is `null`, not `0` — the difference between "nobody
-   * recorded" and "it has not happened yet" is the whole point of the gap
-   * handling in `TrendLine`, and drawing tomorrow as a zero would put a cliff
-   * at the end of every month.
-   */
-  const series = useMemo((): { points: TrendPoint[]; compare: TrendPoint[] } => {
-    const count = (source: Row[], date: string) =>
-      source.reduce((n, r) => n + (recorded(cellOn(r, date)) ? 1 : 0), 0);
-
-    const points = datesBetween(thisMonth.from, thisMonth.to).map((date) => ({
-      label: formatDayAs(date, { day: "numeric", month: "short" }),
-      value: date > today ? null : count(rows, date),
-    }));
-
-    const prevRows = previous.data?.instructors ?? [];
-    const compare = datesBetween(lastMonth.from, lastMonth.to).map((date) => ({
-      label: formatDayAs(date, { day: "numeric", month: "short" }),
-      value: count(prevRows, date),
-    }));
-
-    return { points, compare };
-  }, [rows, previous.data, thisMonth, lastMonth, today]);
-
-  /** Hours this month against last, as the client's own "+10%" reading. */
-  const hoursDelta = useMemo(() => {
-    const now = current.data?.summary.totalHours ?? 0;
-    const before = previous.data?.summary.totalHours ?? 0;
-    if (!previous.data || before <= 0) return null;
-    const pct = Math.round(((now - before) / before) * 100);
-    return { pct, up: pct >= 0 };
-  }, [current.data, previous.data]);
-
-  /** Who has not recorded today, soonest-silent first. */
-  /**
-   * Who genuinely has an expected day with nothing filed.
-   *
-   * ── Why coverage and not "did they record today" ────────────────────────
-   * This list used to be everyone owing TODAY. That answered a narrower
-   * question than the card's name: somebody who missed Tuesday and filed
-   * Wednesday was not on it, and somebody whose university does not work today
-   * could be. Coverage already knows which dates were EXPECTED of each person —
-   * minus their holidays, their approved leave, dates before they started and
-   * dates the calendar has not reached — so the missing ones are read from it
-   * rather than inferred here.
-   *
-   * Sorted by how much is outstanding, so the person with four missing days is
-   * above the person with one.
-   */
-  const needsAttention = useMemo(() => {
-    const byId = current.data?.coverage ?? {};
+  /* ── Who needs chasing ──────────────────────────────────────────────────
+   * Everybody the week expected a day from who has not filed one, worst first.
+   * Nobody is invented and nobody is filtered out for looking inactive: the
+   * coverage service has already excluded holidays, leave, non-working days and
+   * anyone who had left, so a name here is a name that genuinely owes a day. */
+  const attention = useMemo(() => {
     return rows
-      .map((row) => ({ row, cover: byId[row.instructorId] ?? null }))
+      .map((row) => ({ row, cover: coverage[row.instructorId] ?? null }))
       .filter((x) => (x.cover?.missingDates.length ?? 0) > 0)
       .sort(
         (a, b) =>
           (b.cover?.missingDates.length ?? 0) - (a.cover?.missingDates.length ?? 0) ||
           a.row.name.localeCompare(b.row.name),
-      );
-  }, [rows, current.data]);
+      )
+      .slice(0, ATTENTION_ROWS);
+  }, [rows, coverage]);
 
-  /* The coverage tally as the server counted it, over the whole authorised
-     roster — not recounted here. An empty tally before the first response so
-     the tiles render zeros rather than blanks. */
-  const tally: Record<CoverageState, number> = current.data?.coverageTally ?? {
-    COMPLETE: 0,
-    MISSING: 0,
-    UNKNOWN: 0,
-    NONE_EXPECTED: 0,
-  };
+  /* ── Where the week went ────────────────────────────────────────────────
+   * The team's activity lines, added up.
+   *
+   * Every line comes from a stored weekly insight that already existed; the
+   * durations are summed here by activity name and nothing else is derived.
+   * This is arithmetic over data the roster sheet already shows per person —
+   * not a new reading of anybody's work, and not a new source of truth. */
+  const focus = useMemo(() => {
+    const byActivity = new Map<string, number>();
+    for (const row of rows) {
+      const served = insights[row.instructorId];
+      if (served?.status !== "READY") continue;
+      for (const item of served.insight?.items ?? []) {
+        const name = item.activity?.trim();
+        if (!name) continue;
+        byActivity.set(name, (byActivity.get(name) ?? 0) + (item.durationMinutes ?? 0));
+      }
+    }
+    return [...byActivity.entries()]
+      .map(([activity, minutes]) => ({ activity, minutes }))
+      .filter((x) => x.minutes > 0)
+      .sort((a, b) => b.minutes - a.minutes || a.activity.localeCompare(b.activity))
+      .slice(0, FOCUS_ROWS);
+  }, [rows, insights]);
 
-  /** The roster table: searched, then sorted. */
-  const visible = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    const matched = needle
-      ? rows.filter(
-          (r) =>
-            r.name.toLowerCase().includes(needle) ||
-            (r.employeeCode ?? "").toLowerCase().includes(needle),
-        )
-      : rows;
+  /* The bar is a proportion of the BIGGEST line, not of the week's total. It
+     exists to make the ranking readable at a glance; the hours beside it are
+     the fact. Never a score. */
+  const focusMax = focus.length > 0 ? focus[0]!.minutes : 0;
 
-    return [...matched].sort((a, b) =>
-      sort === "name"
-        ? a.name.localeCompare(b.name)
-        : sort === "hours-desc"
-          ? b.totalHours - a.totalHours
-          : a.totalHours - b.totalHours,
-    );
-  }, [rows, search, sort]);
+  /* ── The roster, by what they recorded ──────────────────────────────────
+   * Only people who wrote something this week: a row of dashes says nothing the
+   * Needs Attention panel above has not already said better. */
+  const recent = useMemo(() => {
+    return rows
+      .filter((r) => (r.recordedMinutes ?? 0) > 0)
+      .sort((a, b) => b.recordedMinutes - a.recordedMinutes || a.name.localeCompare(b.name))
+      .slice(0, ACTIVITY_ROWS)
+      .map((row) => {
+        const served = insights[row.instructorId];
+        const top =
+          served?.status === "READY"
+            ? [...(served.insight?.items ?? [])].sort(
+                (a, b) => (b.durationMinutes ?? 0) - (a.durationMinutes ?? 0),
+              )[0]?.activity
+            : undefined;
+        return { row, cover: coverage[row.instructorId] ?? null, top: top ?? null };
+      });
+  }, [rows, coverage, insights]);
 
-
-  if (current.error && !current.data) {
+  if (roster.error && !roster.data) {
     return (
       <div>
-        <PageHeader title="Manager Dashboard" />
-        <ErrorState message={current.error} onRetry={current.reload} />
+        <PageHeader
+          title="Manager Dashboard"
+          description="Monitor your team. Spot gaps. Support instructors."
+        />
+        <ErrorState message={roster.error} onRetry={roster.reload} />
       </div>
     );
   }
 
-  const monthName = formatDayAs(thisMonth.from, { month: "long", year: "numeric" });
+  const loading = roster.loading && !roster.data;
 
   return (
-    <div>
-      <PageHeader
-        title="Manager Dashboard"
-        description={`${formatDayAs(today, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${monthName} to date`}
-      />
+    /* ── The render's own gutters, page-locally ────────────────────────────
+     * The shell lays every screen out on a 40px gutter and 28px of top
+     * padding. This render uses 32px and 21px, and those eight and nine pixels
+     * are what put every card on this page slightly narrower and slightly
+     * lower than the reference.
+     *
+     * Corrected here by pulling the page back out rather than by changing the
+     * shell, which would move every other screen in the product. */
+    <div className="lg:-mx-2 lg:-mt-[9px]">
+      {/* On desktop the bar draws the title and this renders an empty spacer,
+          whose margin pushed the whole page 16px below the render. Cancelled
+          here only — `PageHeader` is shared and every other screen keeps it. */}
+      <div className="lg:-mb-4">
+        <PageHeader
+          title="Manager Dashboard"
+          description="Monitor your team. Spot gaps. Support instructors."
+        />
+      </div>
 
-      {/* ── The four figures ───────────────────────────────────────────────
-          Team size first because every other number on the row is read against
-          it, then today split into done and outstanding, then the month's
-          total.
+      {/* ── The four figures ─────────────────────────────────────────────
+          Roster size first because every other number on the row is read
+          against it, then the week split into in and outstanding, then the
+          hours behind it.
 
-          Note what is NOT claimed: the roster tile carries no "+2 this month".
-          Nothing in this product records when somebody joined a roster, so that
-          delta could only have been invented. Each of the other three states a
-          comparison it can actually make. */}
-      {current.loading && !current.data ? (
-        <StatGridSkeleton />
+          Note what is NOT claimed: the hours card carries no month comparison.
+          This row is about THIS WEEK, and a "vs last month" line under a weekly
+          figure is two periods in one card. */}
+      {loading ? (
+        <StatGridSkeleton tiles={4} />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile
-            icon={<IconUsers size={20} />}
+            size="lg"
+            icon={<IconUsers size={28} />}
             chip="primary"
-            label="Team members"
-            value={current.data?.rosterTotal ?? 0}
+            label="Team Members"
+            value={roster.data?.rosterTotal ?? 0}
             hint="Active instructors"
           />
           <StatTile
-            icon={<IconCheck size={20} />}
+            size="lg"
+            icon={<IconCheck size={28} />}
             chip="success"
-            label="Complete coverage"
-            value={tally.COMPLETE}
-            tone="success"
-            hint="Filed every expected day"
+            label="Complete Worklogs"
+            value={tally?.COMPLETE ?? 0}
+            hint="Submitted this week"
           />
           <StatTile
-            icon={<IconAlert size={20} />}
-            chip={tally.MISSING > 0 ? "warning" : "neutral"}
-            label="Missing worklogs"
-            value={tally.MISSING}
-            tone={tally.MISSING > 0 ? "warning" : "neutral"}
-            hint="At least one expected day not filed"
+            size="lg"
+            icon={<IconAlert size={28} />}
+            chip="warning"
+            label="Missing Worklogs"
+            value={tally?.MISSING ?? 0}
+            hint="Haven&rsquo;t submitted"
           />
           <StatTile
-            icon={<IconClock size={20} />}
-            chip="primary"
-            label="Total team hours"
-            value={formatHours(current.data?.summary.totalHours ?? 0)}
-            hint={monthName}
-            delta={hoursDelta ? `${hoursDelta.up ? "+" : ""}${hoursDelta.pct}% vs last month` : undefined}
-            deltaTone={hoursDelta ? (hoursDelta.up ? "success" : "warning") : undefined}
+            size="lg"
+            icon={<IconClock size={28} />}
+            chip="purple"
+            label="Total Team Hours"
+            value={formatInsightDuration(teamHours) || "0 hr"}
+            hint="This week"
           />
         </div>
       )}
 
-      {/* Schedule-not-configured is a real state and a different one: nobody has
-          said which days that university works, so nothing was expected and
-          nothing can be missing. Stated only when it applies, so a correctly
-          configured team never reads a line about configuration. */}
-      {tally.UNKNOWN > 0 ? (
-        <p className="mt-3 text-xs text-muted">
-          <span className="tabular font-semibold text-content">{tally.UNKNOWN}</span> of the roster
-          have no configured working week, so no coverage is expected of them yet.
-        </p>
-      ) : null}
+      {/* ── Who needs chasing, and what the week went on ──────────────────
+          Roughly 56/42 in the render, which is the split that lets an
+          instructor row read on one line on the left while the focus list
+          keeps its bars readable on the right. */}
+      <div className="mt-[1.125rem] grid gap-[1.125rem] xl:grid-cols-[minmax(0,1.34fr)_minmax(0,1fr)]">
+        {/* ── Needs Attention ───────────────────────────────────────────── */}
+        <Card className="flex flex-col">
+          <div className="flex items-center justify-between gap-3 px-6 pb-3 pt-4">
+            <div className="flex items-center gap-2.5">
+              <IconAlert size={20} className="text-ref-danger" />
+              <h2 className="text-[1.12rem] font-bold tracking-tight text-ref-ink">
+                Needs Attention
+              </h2>
+            </div>
+            <ButtonLink
+              href="/manager/worklog"
+              variant="ghost"
+              size="sm"
+              className="text-ref-primary"
+            >
+              View All
+            </ButtonLink>
+          </div>
 
-      {/* ── Today beside the month ─────────────────────────────────────────
-          The chart is how the month has gone; the list is who is outstanding
-          right now. Side by side because the second is the reason to look at
-          the first: a dip in the line is a question, and the names answer it. */}
-      {/* `items-start` so neither card is stretched by the other — the pending
-          one is sized from the measurement below instead. */}
-      <div className="mt-4 grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div ref={chartCard}>
-        <Card>
-          <CardHeader
-            title="Team submission overview"
-            description="How many of the roster recorded on each day."
-          />
-          <div className="px-5 pb-5">
-            {current.loading && !current.data ? (
-              <TableSkeleton rows={4} cols={1} />
-            ) : rows.length === 0 ? (
-              <EmptyState title="Nobody on your roster yet" />
-            ) : (
-              <TrendLine
-                points={series.points}
-                seriesLabel="This month"
-                compare={{ label: "Last month", points: series.compare }}
-                unit="submissions"
-                height={PANEL_BODY_PX}
+          <div className="flex flex-col gap-5 px-6 pb-5">
+            {loading ? (
+              <TableSkeleton rows={3} cols={1} />
+            ) : attention.length === 0 ? (
+              <NothingToDo
+                icon={<IconCheck size={24} />}
+                title="No worklogs need attention"
+                body="Everyone the week expected a day from has filed it."
               />
+            ) : (
+              attention.map(({ row, cover }) => {
+                const missing = cover?.missingDates ?? [];
+                return (
+                  <div
+                    key={row.instructorId}
+                    className="flex items-center gap-4 rounded-ref-card border border-ref-line px-4 py-3.5"
+                  >
+                    <Avatar name={row.name} avatarUrl={row.avatarUrl} size={48} />
+
+                    <div className="min-w-0 w-[10.5rem] shrink-0">
+                      <p className="truncate text-[1.02rem] font-bold text-ref-ink">{row.name}</p>
+                      <p className="tabular text-[0.9rem] text-ref-ink-2">
+                        {cover?.coveredDays ?? 0} of {cover?.expectedDays ?? 0} worklogs
+                      </p>
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      {/* Two dates then a count. The render shows at most two,
+                          and a pill listing five wraps to a second line and
+                          takes the width the button beside it needs. */}
+                      <span className="inline-flex max-w-full items-center truncate rounded-full bg-ref-danger-soft px-3 py-1 text-[0.86rem] font-semibold text-ref-danger">
+                        Missing {missing.slice(0, 2).map(shortDay).join(", ")}
+                        {missing.length > 2 ? ` +${missing.length - 2}` : ""}
+                      </span>
+                      <p className="mt-1.5 truncate text-[0.85rem] text-ref-ink-3">
+                        {missing.length === 1
+                          ? "1 worklog pending this week."
+                          : `${missing.length} worklogs pending this week.`}
+                      </p>
+                    </div>
+
+                    <ButtonLink
+                      href={`/manager/instructors/${row.instructorId}/report`}
+                      variant="secondary"
+                      size="sm"
+                      className="shrink-0 border-ref-primary/25 bg-ref-primary-soft/40 font-semibold text-ref-primary"
+                    >
+                      View Worklog
+                    </ButtonLink>
+                  </div>
+                );
+              })
             )}
           </div>
         </Card>
-        </div>
 
-        {/* ── Fills the row, rather than guessing at it ────────────────────
-            Capping the list at the chart's body height left the card as tall as
-            its neighbour with the list stopping partway down and dead white
-            space beneath. The card is a flex column now: the header takes what
-            it needs and the list takes ALL the rest, so the space is used and
-            the two cards still end level.
+        {/* ── Team Focus This Week ──────────────────────────────────────── */}
+        <Card className="flex flex-col">
+          <div className="flex items-center justify-between gap-3 px-6 pb-3 pt-4">
+            <div className="flex items-center gap-2.5">
+              <IconAnalytics size={20} className="text-ref-primary" />
+              <h2 className="text-[1.12rem] font-bold tracking-tight text-ref-ink">
+                Team Focus This Week
+              </h2>
+            </div>
+            {/* The period this panel covers. Stated rather than selectable:
+                the whole page is this week, and a control that changed only
+                this card would put two periods on one screen. */}
+            <span className="shrink-0 rounded-ref-control border border-ref-line px-3 py-1.5 text-[0.84rem] font-medium text-ref-ink-2">
+              This Week
+            </span>
+          </div>
 
-            `min-h-0` on the scroller is what makes that work — a flex child
-            defaults to `min-height: auto`, which refuses to shrink below its
-            content, so without it the list would push the card taller again
-            and never scroll. */}
-        {/* Exactly the chart card's height, so the pair reads as one row and
-            neither leaves dead space. The height sits on a wrapper rather than
-            on `Card`, which takes a className but not a style — and giving a
-            shared primitive an inline-style hatch for one screen is how it
-            stops being shared. `undefined` before the first measurement — see
-            the note by `rowHeight`. */}
-        <div style={rowHeight ? { height: rowHeight } : undefined}>
-        <Card className="flex h-full flex-col">
-          <CardHeader
-            title="Needs attention"
-            description="Expected days with nothing filed."
-          />
-          {/* ── Bounded to the chart, not to the roster ──────────────────
-              A card that grows with its contents does not sit beside one that
-              does not: sixteen people pending made this panel twice the height
-              of the graph, and the row below it moved depending on how many
-              had not filed that morning. Both bodies are now the same fixed
-              height, so the pair reads as one row whatever the day holds, and
-              the rest of the list is reached by scrolling inside it.
-
-              `max-h` rather than `h`, so a quiet morning with two names does
-              not leave two thirds of a card empty. */}
-          {/* ── Fills the card, and scrolls inside it ─────────────────────
-              Capping this at the chart's height left white space under the last
-              visible row: the card stretches to the row, the body did not, and
-              the gap between them was dead. `flex-1` hands the body whatever is
-              left after the header, so the rows use the whole card and the rest
-              of the roster is reached by scrolling.
-
-              The rows are `dense` instead — that is what makes the table small,
-              rather than the box it sits in. More people visible before anyone
-              has to scroll, and no empty space under them.
-
-              `min-h-0` is load-bearing: a flex child defaults to `min-height:
-              auto`, refuses to shrink below its own content, and would push the
-              card taller instead of ever scrolling. */}
-          <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 pb-5">
-            {current.loading && !current.data ? (
-              <TableSkeleton rows={4} cols={1} />
-            ) : needsAttention.length === 0 ? (
-              <EmptyState
-                title="Nobody is missing a worklog"
-                description="Every expected day on this roster has been filed."
+          <div className="flex flex-1 flex-col justify-center gap-0.5 px-6 pb-5">
+            {loading || insightData.loading ? (
+              <TableSkeleton rows={5} cols={1} />
+            ) : focus.length === 0 ? (
+              <NothingToDo
+                icon={<IconOverview size={24} />}
+                title="No team activity recorded this week"
+                body="Activities appear here once this week's worklogs have been read."
               />
             ) : (
-              /* A table, like every other list of people in the product, so it
-                 inherits the same header, rules and alignment as the roster
-                 underneath rather than being a second shape for one thing. */
-              <Table
-                dense
-                stickyFirstColumn={false}
-                caption="Instructors with expected days that have no worklog."
-              >
-                <THead
-                  columns={[
-                    { label: "Instructor" },
-                    { label: "Worklog Coverage" },
-                    { label: "Missing" },
-                    { label: "" },
-                  ]}
-                />
-                <TBody>
-                  {needsAttention.map(({ row, cover }) => (
-                    <TR key={row.instructorId}>
-                      <TD strong>
-                        <span className="flex items-center gap-2">
-                          <Avatar name={row.name} avatarUrl={row.avatarUrl} size={20} />
-                          <span className="min-w-0 truncate">{row.name}</span>
+              focus.map((line, i) => {
+                const Glyph = FOCUS_ICON[i % FOCUS_ICON.length]!;
+                const pct = focusMax > 0 ? Math.max(6, (line.minutes / focusMax) * 100) : 0;
+                return (
+                  <div key={line.activity} className="flex items-center gap-3.5 py-2">
+                    <span
+                      aria-hidden
+                      className="tabular grid size-8 shrink-0 place-items-center rounded-full border border-ref-line text-[0.85rem] font-semibold text-ref-ink-2"
+                    >
+                      {i + 1}
+                    </span>
+                    <span
+                      aria-hidden
+                      className={`grid size-11 shrink-0 place-items-center rounded-full ${FOCUS_CHIP[i % FOCUS_CHIP.length]}`}
+                    >
+                      <Glyph size={20} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <p className="truncate text-[0.98rem] font-semibold text-ref-ink">
+                          {line.activity}
+                        </p>
+                        <span className="tabular shrink-0 text-[1.02rem] font-bold text-ref-ink">
+                          {formatInsightDuration(line.minutes)}
                         </span>
-                      </TD>
-                      <TD>
-                        <span className="tabular text-content">
-                          {coverageLabel(cover, cover?.loggedDays ?? 0)}
-                        </span>
-                      </TD>
-                      <TD>
-                        {/* The dates themselves, capped — a month can be missing
-                            fifteen and a dense row is not the place to list them.
-                            The count above says how many there are. */}
-                        <span className="tabular text-warning-text">
-                          {cover!.missingDates
-                            .slice(0, 2)
-                            .map((d) => formatDayAs(d, { day: "numeric", month: "short" }))
-                            .join(", ")}
-                          {cover!.missingDates.length > 2
-                            ? ` +${cover!.missingDates.length - 2}`
-                            : ""}
-                        </span>
-                      </TD>
-                      <TD>
-                        <Link
-                          href={`/manager/worklog?instructorId=${row.instructorId}`}
-                          className="text-xs font-medium text-primary-text underline underline-offset-2 hover:no-underline"
-                        >
-                          View worklog
-                        </Link>
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
+                      </div>
+                      {/* Decoration, not a score: width is this line against the
+                          biggest line, and the hours beside it are the fact. */}
+                      <span
+                        aria-hidden
+                        className="mt-1.5 block h-2 w-full overflow-hidden rounded-full bg-ref-line"
+                      >
+                        <span
+                          className="block h-full rounded-full bg-ref-primary"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
         </Card>
-        </div>
       </div>
 
-      {/* ── The roster ─────────────────────────────────────────────────────── */}
-      <Card className="mt-4">
-        <CardHeader
-          title="Team members status"
-          description={`Today's record and the month's hours. ${monthName}.`}
-          actions={
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setQ({ search: e.target.value })}
-              placeholder="Search name or ID"
-              aria-label="Search the roster"
-              className="h-9 w-full rounded-control border border-line bg-surface px-3 text-sm text-content sm:w-56"
-            />
-          }
-        />
+      {/* ── The roster, in one table ──────────────────────────────────────── */}
+      <Card className="mt-[1.125rem]">
+        <div className="flex items-center justify-between gap-3 px-6 pb-3 pt-4">
+          <div className="flex items-center gap-2.5">
+            <IconActivity size={20} className="text-ref-primary" />
+            <h2 className="text-[1.12rem] font-bold tracking-tight text-ref-ink">
+              Recent Team Activity
+            </h2>
+          </div>
+          <ButtonLink
+            href="/manager/worklog"
+            variant="ghost"
+            size="sm"
+            className="text-ref-primary"
+          >
+            View All Activity
+            <IconChevronRight size={16} />
+          </ButtonLink>
+        </div>
 
-        {current.loading && !current.data ? (
-          <TableSkeleton rows={6} cols={5} />
-        ) : visible.length === 0 ? (
-          <EmptyState
-            title={search.trim() ? "No matching instructors" : "Nobody on your roster yet"}
-            description={
-              search.trim()
-                ? "Clear the search to see the whole roster."
-                : "Instructors assigned to you appear here."
-            }
-          />
+        {loading ? (
+          <TableSkeleton rows={5} cols={5} />
+        ) : recent.length === 0 ? (
+          <div className="px-6 pb-6">
+            <NothingToDo
+              icon={<IconOverview size={24} />}
+              title="Nothing recorded this week"
+              body="Days appear here as your team writes them up."
+            />
+          </div>
         ) : (
           <TableWrap>
-            <Table caption="Every instructor on your roster, with today's record and this month's hours.">
+            <Table
+              caption="What each instructor recorded this week, highest first."
+              stickyFirstColumn={false}
+            >
               <THead
                 columns={[
-                  { label: "Employee name", sortKey: "name" },
-                  { label: "Employee ID" },
-                  { label: "Today's status" },
-                  { label: "Last submission" },
-                  { label: "Working hours (month)", align: "right", sortKey: "hours" },
+                  { label: "Name" },
+                  { label: "Hours" },
+                  { label: "Coverage" },
+                  { label: "Top Work" },
+                  { label: "Last Activity" },
                 ]}
-                sort={
-                  sort === "name"
-                    ? { key: "name", direction: "asc" }
-                    : { key: "hours", direction: sort === "hours-desc" ? "desc" : "asc" }
-                }
-                onSort={(key) =>
-                  setQ({
-                    sort:
-                      key === "name"
-                        ? "name"
-                        : sort === "hours-desc"
-                          ? "hours-asc"
-                          : "hours-desc",
-                  })
-                }
               />
               <TBody>
-                {visible.map((row) => {
-                  const cell = cellOn(row, today);
-                  const since = lastRecorded(row);
-                  return (
-                    <TR key={row.instructorId}>
-                      <TD strong>
-                        <span className="flex items-center gap-2">
-                          <Avatar name={row.name} avatarUrl={row.avatarUrl} size={28} />
-                          <Link
-                            href={`/manager/instructors/${row.instructorId}/report`}
-                            className="truncate hover:underline"
-                          >
-                            {row.name}
-                          </Link>
+                {recent.map(({ row, cover, top }) => (
+                  <TR key={row.instructorId}>
+                    <TD strong>
+                      <span className="flex items-center gap-3">
+                        <Avatar name={row.name} avatarUrl={row.avatarUrl} size={32} />
+                        <span className="truncate">{row.name}</span>
+                      </span>
+                    </TD>
+                    <TD>
+                      <span className="tabular font-semibold">
+                        {formatInsightDuration(row.recordedMinutes) || "0 hr"}
+                      </span>
+                    </TD>
+                    {/* Worklog coverage — the same two counts every other screen
+                        prints, never an attendance or performance figure. */}
+                    <TD>
+                      <span className="flex items-center gap-3">
+                        <span className="tabular shrink-0 whitespace-nowrap text-ref-ink-2">
+                          {cover?.coveredDays ?? 0} of {cover?.expectedDays ?? 0}
                         </span>
-                      </TD>
-                      <TD>
-                        <span className="tabular">{row.employeeCode ?? "—"}</span>
-                      </TD>
-                      <TD>
-                        {/* Three outcomes, not two. A day off is not a failure
-                            to submit, and colouring it like one is how a roster
-                            comes to read as half-delinquent every weekend. */}
-                        {recorded(cell) ? (
-                          <Badge tone="success">Submitted</Badge>
-                        ) : owing(cell) ? (
-                          <Badge tone="danger">Pending</Badge>
-                        ) : (
-                          <Badge tone="neutral">Not a working day</Badge>
-                        )}
-                      </TD>
-                      <TD>
-                        {since ? (
-                          <span className="tabular">
-                            {formatDayAs(since, { day: "numeric", month: "short", year: "numeric" })}
-                          </span>
-                        ) : (
-                          <span className="text-subtle">—</span>
-                        )}
-                      </TD>
-                      <TD align="right" strong>
-                        {formatHours(row.totalHours)}
-                      </TD>
-                    </TR>
-                  );
-                })}
+                        <CoverageBar cover={cover} />
+                      </span>
+                    </TD>
+                    <TD>
+                      {top ? (
+                        <span className="truncate text-ref-ink-2">{top}</span>
+                      ) : (
+                        <span className="text-ref-ink-3">&mdash;</span>
+                      )}
+                    </TD>
+                    <TD>
+                      {row.lastRecordedAt ? (
+                        <span className="tabular whitespace-nowrap text-ref-ink-2">
+                          {writtenAt(row.lastRecordedAt)}
+                        </span>
+                      ) : (
+                        <span className="text-ref-ink-3">&mdash;</span>
+                      )}
+                    </TD>
+                  </TR>
+                ))}
               </TBody>
             </Table>
           </TableWrap>
@@ -687,4 +577,81 @@ export default function ManagerDashboardPage() {
       </Card>
     </div>
   );
+}
+
+/* ── Pieces ───────────────────────────────────────────────────────────────── */
+
+/**
+ * A panel with nothing in it, at the size it would have had something.
+ *
+ * The two cards on the second row sit side by side, and a card that shrank to
+ * its message would drag the other one's height with it. So an empty panel
+ * keeps the row's shape and says plainly why it is empty.
+ */
+function NothingToDo({
+  icon,
+  title,
+  body,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  body: string;
+}) {
+  return (
+    <div className="flex min-h-[16rem] flex-col items-center justify-center gap-2 px-6 text-center">
+      <span
+        aria-hidden
+        className="grid size-14 place-items-center rounded-full bg-ref-primary-soft text-ref-primary"
+      >
+        {icon}
+      </span>
+      <p className="mt-1 text-[1rem] font-bold text-ref-ink">{title}</p>
+      <p className="max-w-[22rem] text-[0.88rem] leading-relaxed text-ref-ink-3">{body}</p>
+    </div>
+  );
+}
+
+/**
+ * The coverage bar beside the counts.
+ *
+ * Colour carries the state the counts already state — complete, short, or no
+ * configured week — so the row does not depend on colour alone to be read.
+ */
+function CoverageBar({ cover }: { cover: Coverage | null }) {
+  const expected = cover?.expectedDays ?? 0;
+  const pct = expected > 0 ? Math.min(100, ((cover?.coveredDays ?? 0) / expected) * 100) : 0;
+  const state = coverageState(cover);
+  const fill =
+    state === "COMPLETE" ? "bg-ref-success" : state === "MISSING" ? "bg-ref-warning" : "bg-ref-line";
+  return (
+    <span
+      aria-hidden
+      className="block h-2 w-[10.5rem] shrink-0 overflow-hidden rounded-full bg-ref-line"
+    >
+      <span className={`block h-full rounded-full ${fill}`} style={{ width: `${pct}%` }} />
+    </span>
+  );
+}
+
+/* ── Formatting ───────────────────────────────────────────────────────────── */
+
+const shortDay = (iso: string) =>
+  formatDayAs(iso, { weekday: "short", day: "numeric", month: "short" });
+
+/** "5 Sept 2026, 10:25 am" — when the day was last written, not the day it covers. */
+function writtenAt(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "—";
+  const day = formatDayAs(at.toISOString().slice(0, 10), {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+  const time = at.toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "UTC",
+  });
+  return `${day}, ${time}`;
 }

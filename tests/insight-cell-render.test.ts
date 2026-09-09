@@ -90,8 +90,7 @@ describe("10. the three states are distinguishable", () => {
     expect(html).toContain("Time not split by activity");
     expect(html).toContain("6 hr 15 min");
 
-    expect(html, "nothing failed, so nothing says so").not.toContain("Couldn’t structure");
-    expect(html).not.toContain("Could not be read");
+    expect(html, "nothing failed, so nothing says so").not.toContain("Insight unavailable");
     expect(html, "there is nothing to retry").not.toContain("Try again");
     /* Worded as a fact, never as a shortfall: a legacy day reporting one
        combined figure is an older way of writing a day, not a mistake. */
@@ -102,14 +101,19 @@ describe("10. the three states are distinguishable", () => {
   test("structure-failed shows the raw text and says what happened", () => {
     const html = render({ ...base, served: failed, canGenerate: true });
     expect(html).toContain("doubt clearing session 11:15 AM to 12:00 PM");
-    expect(html).toContain("Couldn’t structure this entry");
+    expect(html).toContain("Insight unavailable for this entry");
   });
 
   test("provider-failed is worded as an outage, not as a property of the entry", () => {
     const html = render({ ...base, served: providerFailed, canGenerate: true });
     expect(html).toContain("doubt clearing session 11:15 AM to 12:00 PM");
-    expect(html).toContain("Couldn’t reach the reader");
-    expect(html).not.toContain("Couldn’t structure this entry");
+    /* A provider failure and a structural one are still DIFFERENT states — the
+       retry offer depends on it — but neither names the reader to the person
+       reading. The distinction is kept in the wording without exposing the
+       pipeline: a structural failure is about this entry, a provider one is
+       not. */
+    expect(html).toContain("Insight unavailable");
+    expect(html).not.toContain("Insight unavailable for this entry");
   });
 
   test("the three are not each other", () => {
@@ -124,7 +128,7 @@ describe("9. a FAILED day", () => {
   test("renders its raw text unchanged", () => {
     const html = render({ ...base, served: failed });
     expect(html).toContain("doubt clearing session 11:15 AM to 12:00 PM");
-    expect(html).toContain("Couldn’t structure this entry");
+    expect(html).toContain("Insight unavailable for this entry");
   });
 
   test("shows a retry control to the instructor", () => {

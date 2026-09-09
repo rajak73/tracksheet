@@ -405,10 +405,16 @@ export const GET = withAuth(async ({ scope, req }) => {
              recorded. See the sort below for why that is not the engine's
              figure. */
           _sum: { workingMinutes: true },
+          /* When the day was last written, for the dashboard's "Last Activity"
+             column. Folded into the grouped read that was already happening, so
+             it costs no extra query and cannot become an N+1. Additive: no
+             existing caller reads it and no existing figure moves. */
+          _max: { updatedAt: true },
         });
 
   const filedByInstructor = new Map<string, Map<string, number>>();
   const recordedMinutes = new Map<string, number>();
+  const lastRecordedAt = new Map<string, Date>();
   for (const row of filed) {
     const bucket = filedByInstructor.get(row.instructorId) ?? new Map<string, number>();
     bucket.set(row.logDate.toISOString().slice(0, 10), row._count._all);
@@ -417,6 +423,9 @@ export const GET = withAuth(async ({ scope, req }) => {
       row.instructorId,
       (recordedMinutes.get(row.instructorId) ?? 0) + (row._sum.workingMinutes ?? 0),
     );
+    const at = row._max.updatedAt;
+    const seen = lastRecordedAt.get(row.instructorId);
+    if (at && (!seen || at > seen)) lastRecordedAt.set(row.instructorId, at);
   }
 
   /* Every person who survived the search, as the numbers the filters and the
@@ -469,6 +478,7 @@ export const GET = withAuth(async ({ scope, req }) => {
          list by one number while displaying another is how a list stops making
          sense, so the sort below uses this one. */
       recordedMinutes: recordedMinutes.get(instructor.id) ?? 0,
+      lastRecordedAt: lastRecordedAt.get(instructor.id)?.toISOString() ?? null,
       activityCount,
       status,
     };
@@ -616,6 +626,9 @@ export const GET = withAuth(async ({ scope, req }) => {
      * is exactly what that note exists to forbid. Both are returned; nothing
      * that read `totalHours` is affected. */
     recordedMinutes: row.recordedMinutes,
+    /* When this person last wrote a day in the range. The manager dashboard's
+       "Last Activity" column; nothing else reads it. */
+    lastRecordedAt: row.lastRecordedAt,
     activityCount: row.activityCount,
     status: row.status,
     days: row.days,

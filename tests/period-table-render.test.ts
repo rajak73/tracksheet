@@ -163,8 +163,13 @@ describe("the states a period can be in", () => {
 
   test("unreadable says something different", async () => {
     /* EMPTY and FAILED mean opposite things — nothing was written, versus
-       something was and could not be read. A row must not flatten both. */
-    expect(state("FAILED")).toContain("could not be read");
+       something was and the summary is not available. A row must not flatten
+       both into one dash.
+
+       The wording is deliberately free of the reader's own vocabulary: a
+       university administrator cannot act on "the summary is unavailable", and the
+       reason belongs in the server log. */
+    expect(state("FAILED")).toContain("Insight unavailable");
   });
 
   test("pending says pending, and offers no generate control", async () => {

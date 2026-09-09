@@ -31,9 +31,19 @@ import { apiGet } from "@/app/_lib/api";
 import { enqueueInsightFetch } from "@/app/_lib/insight-queue";
 import type { InsightItem, ServedPeriod } from "@/app/_components/DayInsightCell";
 import { coverageState, type Coverage, type CoverageState } from "@/domain/worklog-coverage";
-import { StatTile } from "@/app/_components/ui";
 import { CoverageRing } from "@/app/_components/CoverageRing";
-import { IconClock, IconOverview } from "@/app/_components/icons";
+import {
+  IconActivity,
+  IconAnalytics,
+  IconCalendar,
+  IconClock,
+  IconInsight,
+  IconLearning,
+  IconOverview,
+  IconReport,
+  IconUsers,
+} from "@/app/_components/icons";
+import { HeroIllustration } from "@/app/_components/HeroIllustration";
 
 /**
  * `2 hr`, `45 min`, `1 hr 30 min` — every duration an insight reports.
@@ -198,7 +208,10 @@ function SummaryTable({ lines, level }: { lines: SummaryLine[]; level: "WEEK" | 
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[34rem] border-collapse text-sm">
+      {/* 30rem, not 34: this table also renders in the instructor detail
+          page's left column, and 34rem overflowed it — the Time column was
+          clipped by the card edge with the scroll it fell back to invisible. */}
+      <table className="w-full min-w-[30rem] border-collapse text-sm">
         <thead>
           {/* The product's one table-header treatment: the pale blue ground
               and the blue label, exactly as `THead` draws it. This header used
@@ -207,19 +220,19 @@ function SummaryTable({ lines, level }: { lines: SummaryLine[]; level: "WEEK" | 
           <tr className="border-b border-line">
             <th
               scope="col"
-              className="w-[38%] bg-primary-subtle px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-primary-text"
+              className="w-[38%] bg-ref-thead px-5 py-3.5 text-left text-[0.85rem] font-semibold text-ref-ink-2"
             >
               {level === "MONTH" ? "Work Area" : "Activity"}
             </th>
             <th
               scope="col"
-              className="bg-primary-subtle px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-primary-text"
+              className="bg-ref-thead px-5 py-3.5 text-left text-[0.85rem] font-semibold text-ref-ink-2"
             >
               {level === "MONTH" ? "Main Topics" : "Topics / Context"}
             </th>
             <th
               scope="col"
-              className="w-[7rem] bg-primary-subtle px-3 py-2 text-right text-[11px] font-semibold uppercase tracking-wide text-primary-text"
+              className="w-[7rem] bg-ref-thead px-5 py-3.5 text-right text-[0.85rem] font-semibold text-ref-ink-2"
             >
               Time
             </th>
@@ -229,11 +242,25 @@ function SummaryTable({ lines, level }: { lines: SummaryLine[]; level: "WEEK" | 
           {shown.map((line, i) => {
             const time = formatInsightDuration(line.minutes);
             return (
-              <tr key={`${line.head}-${i}`} className="border-b border-line-subtle last:border-b-0">
-                <td className="px-3 py-2 align-top font-medium leading-snug text-content">
-                  {line.head}
+              <tr key={`${line.head}-${i}`} className="border-b border-ref-line last:border-b-0">
+                {/* A pastel chip beside each activity, cycling the reference's
+                    own order — the renders never repeat one colour twice in a
+                    row down these tables. */}
+                <td className="px-5 py-3.5 align-middle font-semibold leading-snug text-ref-ink">
+                  <span className="flex items-center gap-3">
+                    <span
+                      aria-hidden
+                      className={`grid size-9 shrink-0 place-items-center rounded-ref-control ${ROW_CHIP[i % ROW_CHIP.length]}`}
+                    >
+                      {(() => {
+                        const Glyph = ROW_ICON[i % ROW_ICON.length];
+                        return <Glyph size={16} />;
+                      })()}
+                    </span>
+                    {line.head}
+                  </span>
                 </td>
-                <td className="px-3 py-2 align-top leading-snug text-muted">
+                <td className="px-5 py-3.5 align-middle leading-snug text-ref-ink-2">
                   {line.context.length > 0 ? (
                     line.context.join(", ")
                   ) : (
@@ -243,8 +270,8 @@ function SummaryTable({ lines, level }: { lines: SummaryLine[]; level: "WEEK" | 
                 {/* A line with no figure of its own says so, rather than
                     printing a zero the record never stated. Its time is in the
                     combined-duration line under the table. */}
-                <td className="tabular px-3 py-2 text-right align-top font-medium text-content">
-                  {time || <span className="font-normal text-subtle">&mdash;</span>}
+                <td className="tabular px-5 py-3.5 text-right align-middle font-bold text-ref-ink">
+                  {time || <span className="font-normal text-ref-ink-3">&mdash;</span>}
                 </td>
               </tr>
             );
@@ -293,28 +320,91 @@ export function PeriodMetrics({
   recordedMinutes,
   coverage,
   daysLogged,
+  caption,
 }: {
   recordedMinutes: number;
   coverage: Coverage | null;
   /** The fallback numerator when no schedule says what to divide by. */
   daysLogged: number;
+  /** The reference's supporting line under the figure. Factual, never praise. */
+  caption?: string;
 }) {
+  const expected = coverage?.expectedDays ?? null;
+  const pct =
+    expected !== null && expected > 0
+      ? Math.round(((coverage?.coveredDays ?? 0) / expected) * 100)
+      : null;
+
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <StatTile
-        icon={<IconClock size={20} />}
-        chip="primary"
-        label="Total Working Hours"
-        value={formatInsightDuration(recordedMinutes) || "0 hr"}
-      />
-      <StatTile
-        icon={<IconOverview size={20} />}
-        chip="neutral"
-        label={coverageMetricLabel(coverage)}
-        value={coverageLabel(coverage, daysLogged)}
-        trailing={<CoverageRing coverage={coverage} />}
-      />
+    <div className="grid gap-5 lg:grid-cols-2">
+      {/* ── Total Working Hours ──────────────────────────────────────────
+          The reference gives these two cards a soft wave rising from the
+          right — decoration only, drawn behind the figures at very low
+          opacity so it never competes with them. */}
+      <div className="relative overflow-hidden rounded-ref-card border border-ref-line bg-ref-surface px-6 py-6 shadow-ref">
+        <WaveDecoration />
+        <div className="relative flex items-center gap-4">
+          <span
+            aria-hidden
+            className="grid size-[3.6rem] shrink-0 place-items-center rounded-full bg-ref-primary-soft text-ref-primary"
+          >
+            <IconClock size={24} />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[0.95rem] font-medium text-ref-ink-2">Total Working Hours</p>
+            <p className="tabular mt-0.5 text-[1.9rem] font-extrabold leading-tight tracking-tight text-ref-ink">
+              {formatInsightDuration(recordedMinutes) || "0 hr"}
+            </p>
+            {caption ? <p className="text-[0.83rem] text-ref-ink-3">{caption}</p> : null}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Worklog Coverage ─────────────────────────────────────────────
+          Two counts and a ring. The percentage badge appears only when there
+          IS a denominator — a university with no configured working week has
+          nothing to be a percentage of, and inventing one would state that
+          something was expected when nobody has said so. */}
+      <div className="relative overflow-hidden rounded-ref-card border border-ref-line bg-ref-surface px-6 py-6 shadow-ref">
+        <WaveDecoration />
+        <div className="relative flex items-center gap-4">
+          <CoverageRing coverage={coverage} size={58} showPercent={false} />
+          <div className="min-w-0 flex-1">
+            <p className="text-[0.95rem] font-medium text-ref-ink-2">
+              {coverageMetricLabel(coverage)}
+            </p>
+            <p className="tabular mt-0.5 text-[1.9rem] font-extrabold leading-tight tracking-tight text-ref-ink">
+              {coverageLabel(coverage, daysLogged)}
+            </p>
+            <p className="text-[0.83rem] text-ref-ink-3">
+              {expected === null
+                ? "No working week configured for this university."
+                : `You logged activity on ${coverage?.coveredDays ?? 0} of ${expected} working days.`}
+            </p>
+          </div>
+          {pct !== null ? (
+            <span className="tabular shrink-0 self-start rounded-full bg-ref-success-soft px-3 py-1 text-[0.82rem] font-bold text-ref-success">
+              {pct}%
+            </span>
+          ) : null}
+        </div>
+      </div>
     </div>
+  );
+}
+
+/** The reference's soft rising wave, behind a period's headline figures. */
+function WaveDecoration() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 320 120"
+      preserveAspectRatio="none"
+      className="pointer-events-none absolute inset-y-0 right-0 h-full w-1/2 text-ref-primary"
+    >
+      <path d="M0 96c60 0 96-22 140-46S240 8 320 4v116H0Z" fill="currentColor" opacity="0.05" />
+      <path d="M0 108c70 0 104-18 150-38S248 30 320 26v94H0Z" fill="currentColor" opacity="0.05" />
+    </svg>
   );
 }
 
@@ -446,6 +536,7 @@ export function PeriodSummary({
   breakdown = null,
   coverage: givenCoverage,
   showMetrics = true,
+  chrome = false,
 }: {
   instructorId: string | null;
   level: "WEEK" | "MONTH";
@@ -464,6 +555,17 @@ export function PeriodSummary({
    * that could round differently.
    */
   showMetrics?: boolean;
+  /**
+   * Whether this draws the reference's own framing around itself: a titled
+   * summary card and the AI Insight panel beside it.
+   *
+   * Off by default. Three of the four callers are already inside a card that
+   * has its own heading — a month's week-by-week breakdown, an expanded period
+   * row, and the instructor detail page, which also draws its own insight
+   * panel. Only the instructor's Week and Month screens render this component
+   * as the screen itself, and only they turn it on.
+   */
+  chrome?: boolean;
   /**
    * Coverage the caller already has. A roster reads every person's in one
    * request and hands it down; a single card left without one reads its own.
@@ -492,8 +594,15 @@ export function PeriodSummary({
   const combined = formatInsightDuration(unallocated);
 
   const body = () => {
-    if (error) return <p className="px-3 py-4 text-sm text-danger-text">{error}</p>;
-    if (busy && !data) return <p className="px-3 py-4 text-sm text-subtle">Reading&hellip;</p>;
+    /* The reader's own words never reach the screen. A failed read is reported
+       as an unavailable summary; the reason is in the server log, where whoever
+       can act on it will look. */
+    if (error) {
+      return (
+        <p className="px-3 py-4 text-sm text-subtle">No activity summary available</p>
+      );
+    }
+    if (busy && !data) return <p className="px-3 py-4 text-sm text-subtle">Loading&hellip;</p>;
 
     /* Nobody filed anything in this period. Said plainly: "Pending" would
        promise a summary that is never coming, because there is nothing to
@@ -505,7 +614,7 @@ export function PeriodSummary({
       return <SummaryTable lines={summaryLines(items, level)} level={level} />;
     }
     if (data?.status === "FAILED") {
-      return <p className="px-3 py-4 text-sm text-subtle">This period could not be read</p>;
+      return <p className="px-3 py-4 text-sm text-subtle">Insight unavailable for this period</p>;
     }
     return (
       <div className="flex items-center gap-3 px-3 py-4">
@@ -586,7 +695,43 @@ export function PeriodSummary({
         </div>
       ) : null}
 
-      <div className="rounded-control border border-line bg-surface">
+      {/* ── Two columns, as the reference lays this out ───────────────────
+          The summary table used to run the full width with nothing beside it,
+          which made the card twice as tall as the render and pushed the
+          breakdown disclosure off the bottom of the screen. The reference puts
+          the table at roughly two thirds and the period's reading beside it, so
+          both are above the fold and the drill-down is reachable without
+          scrolling.
+
+          Only where this component IS the screen. Three of its four callers
+          already draw a card, a heading and — on the instructor detail page —
+          an AI Insight panel of their own, so drawing them here as well nested
+          a second "Weekly Summary" inside the first. `chrome` is off by
+          default for exactly that reason: adding chrome must be opted into by
+          the one caller that has none. */}
+      <div className={chrome ? "grid gap-5 xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]" : "contents"}>
+      <div
+        className={
+          chrome
+            ? "rounded-ref-card border border-ref-line bg-ref-surface shadow-ref"
+            : "rounded-control border border-line bg-surface"
+        }
+      >
+        {/* The render titles this block and says what it is. Without a heading
+            the table read as a bare grid dropped onto the canvas. */}
+        {chrome ? (
+          <div className="flex items-center gap-3 px-5 pb-3 pt-5">
+            <IconOverview size={20} className="text-ref-primary" />
+            <div className="min-w-0">
+              <h3 className="text-[1.05rem] font-bold tracking-tight text-ref-ink">
+                {level === "MONTH" ? "Monthly Summary" : "Weekly Summary"}
+              </h3>
+              <p className="text-[0.85rem] text-ref-ink-3">
+                A breakdown of the activities in this {level === "MONTH" ? "month" : "week"}.
+              </p>
+            </div>
+          </div>
+        ) : null}
         {body()}
 
         {/* ── The time no activity could claim ────────────────────────────
@@ -595,17 +740,71 @@ export function PeriodSummary({
             raw lines that never divided it, not to anything the reader can see.
             Quiet on purpose: an older way of writing a day is not an error, and
             a warning here would ask people to fix records that are not broken. */}
+        {/* The reference's total strip: a soft blue band under the table,
+            stating both halves of the accounting side by side. */}
         {combined ? (
-          <div className="flex items-baseline justify-between gap-3 border-t border-line px-3 py-2 text-xs">
-            <span className="text-muted">
+          <div className="mt-3 flex flex-wrap items-center gap-x-10 gap-y-2 rounded-ref-card bg-ref-blue px-5 py-4 text-[0.9rem]">
+            <span className="flex items-center gap-2 text-ref-ink-2">
+              <IconOverview size={16} className="text-ref-primary" />
               Attributed to activities{" "}
-              <span className="tabular text-content">{formatInsightDuration(attributed) || "0 hr"}</span>
+              <span className="tabular font-bold text-ref-ink">
+                {formatInsightDuration(attributed) || "0 hr"}
+              </span>
             </span>
-            <span className="text-muted">
-              Time not split by activity <span className="tabular text-content">{combined}</span>
+            <span className="flex items-center gap-2 text-ref-ink-2">
+              <IconClock size={16} className="text-ref-primary" />
+              Time not split by activity{" "}
+              <span className="tabular font-bold text-ref-ink">{combined}</span>
             </span>
           </div>
         ) : null}
+      </div>
+
+      {/* ── The period's reading, beside its table ────────────────────────
+          The reference calls this AI Insight. It states counts and durations —
+          the same figures the card above prints, gathered into one sentence —
+          and never a sentence grading the person. */}
+      {!chrome ? null : (
+      <div className="flex flex-col self-start rounded-ref-card border border-ref-line bg-ref-surface shadow-ref">
+        <div className="flex items-center justify-between gap-3 px-5 pb-2 pt-5">
+          <div className="flex items-center gap-2.5">
+            <IconInsight size={20} className="text-ref-primary" />
+            <h3 className="text-[1.05rem] font-bold tracking-tight text-ref-ink">AI Insight</h3>
+          </div>
+          <span className="rounded-ref-control border border-ref-line px-3 py-1.5 text-[0.82rem] font-medium text-ref-ink-2">
+            {level === "MONTH" ? "This Month" : "This Week"}
+          </span>
+        </div>
+        <div className="flex flex-1 flex-col gap-4 px-5 pb-5 pt-2">
+          <div className="flex gap-3 rounded-ref-card bg-ref-blue px-4 py-4">
+            <span aria-hidden className="mt-0.5 shrink-0 text-ref-primary">
+              <IconActivity size={20} />
+            </span>
+            <p className="text-[0.92rem] leading-relaxed text-ref-ink-2">
+              <span className="tabular font-bold text-ref-ink">
+                {coverageLabel(coverage ?? null, insight?.days_logged ?? 0)}
+              </span>{" "}
+              {coverageMetricLabel(coverage ?? null).toLowerCase()}, and{" "}
+              <span className="tabular font-bold text-ref-ink">
+                {formatInsightDuration(recorded) || "0 hr"}
+              </span>{" "}
+              recorded.
+            </p>
+          </div>
+          {/* The render carries the instructor illustration under this panel.
+              It is decoration, and it is the thing that stops the column
+              reading as a half-empty box beside a full table.
+
+              Flush to the card's bottom edge: the crop cuts through the laptop,
+              so leaving padding under it would read as a chopped picture rather
+              than one running off the card, which is what the render shows. */}
+          <HeroIllustration
+            variant="panel"
+            className="-mx-5 -mb-5 mt-auto hidden h-auto w-[calc(100%+2.5rem)] max-w-none select-none rounded-b-ref-card object-cover object-bottom xl:block"
+          />
+        </div>
+      </div>
+      )}
       </div>
 
       {breakdown ? (
@@ -722,10 +921,10 @@ export function PeriodRow({
      opposite things — nothing was written, versus something was and could not
      be read — and a row must not turn both into the same dash. */
   const work = () => {
-    if (busy && !data) return <span className="text-subtle">Reading&hellip;</span>;
+    if (busy && !data) return <span className="text-subtle">Loading&hellip;</span>;
     if (data?.status === "EMPTY") return <span className="text-subtle">No worklog submitted</span>;
     if (data?.status === "FAILED") {
-      return <span className="text-subtle">This period could not be read</span>;
+      return <span className="text-subtle">Insight unavailable</span>;
     }
     if (top.length === 0) return <span className="text-subtle">Pending</span>;
     return (
@@ -901,7 +1100,7 @@ export function RosterPeriodSummary({
     return withDays(<span className="text-sm text-subtle">No worklog submitted</span>);
   }
   if (served.status === "FAILED") {
-    return withDays(<span className="text-sm text-subtle">Could not be read</span>);
+    return withDays(<span className="text-sm text-subtle">Insight unavailable</span>);
   }
 
   const insight = served.insight;
@@ -957,3 +1156,19 @@ export function RosterPeriodSummary({
     </div>
   );
 }
+
+/** The reference cycles pastel chips down an activity table. */
+const ROW_CHIP = [
+  "bg-ref-primary-soft text-ref-primary",
+  "bg-ref-success-soft text-ref-success",
+  "bg-ref-purple-soft text-ref-purple",
+  "bg-ref-warning-soft text-ref-warning",
+  "bg-ref-danger-soft text-ref-danger",
+];
+
+/* The glyph cycles with the colour, so no two consecutive rows share a chip.
+   Decoration, in step with `ROW_CHIP` above: these activity names come out of
+   the extraction and are not a fixed vocabulary, so an icon here cannot claim
+   to MEAN teaching or learning the way the render's fixed five do. Every row
+   carrying the same lightbulb was the thing that read as unfinished. */
+const ROW_ICON = [IconLearning, IconUsers, IconReport, IconCalendar, IconAnalytics];

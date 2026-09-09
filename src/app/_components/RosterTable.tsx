@@ -27,7 +27,6 @@
 
 import Link from "next/link";
 import {
-  Badge,
   ButtonLink,
   Table,
   TableWrap,
@@ -38,6 +37,13 @@ import {
   Avatar,
 } from "@/app/_components/ui";
 import { CoverageRing } from "@/app/_components/CoverageRing";
+import {
+  IconAnalytics,
+  IconCalendar,
+  IconLearning,
+  IconReport,
+  IconUsers,
+} from "@/app/_components/icons";
 import {
   coverageLabel,
   formatInsightDuration,
@@ -51,9 +57,6 @@ import { formatDayAs } from "@/app/_lib/format";
 
 /** How many activity lines a row shows before it says how many it is hiding. */
 const ROW_LINES = 2;
-/** How many missing dates a badge names before it counts the rest. */
-const ROW_MISSING = 2;
-
 const shortDay = (iso: string) => formatDayAs(iso, { weekday: "short", day: "numeric", month: "short" });
 
 export type RosterPerson = {
@@ -133,15 +136,15 @@ export function RosterTable({
                     initials — never a generated face. */}
                 <TD strong>
                   <span className="flex items-center gap-3">
-                    <Avatar name={person.name} avatarUrl={person.avatarUrl ?? null} size={36} />
+                    <Avatar name={person.name} avatarUrl={person.avatarUrl ?? null} size={44} />
                     <span className="min-w-0">
                       <Link
                         href={detailHref(person.instructorId)}
-                        className="block truncate font-semibold text-content hover:text-primary hover:underline"
+                        className="block truncate text-[0.97rem] font-bold text-ref-ink hover:text-ref-primary hover:underline"
                       >
                         {person.name}
                       </Link>
-                      <span className="block truncate text-xs font-normal text-muted">
+                      <span className="block truncate text-[0.82rem] font-normal text-ref-ink-3">
                         {person.email ?? person.employeeCode ?? "—"}
                       </span>
                     </span>
@@ -165,12 +168,12 @@ export function RosterTable({
                     carries the percentage; the counts say what it is of. */}
                 <TD>
                   <span className="flex items-center gap-2.5">
-                    <CoverageRing coverage={cover} size={34} showPercent={false} />
+                    <CoverageRing coverage={cover} size={40} showPercent={false} />
                     <span className="min-w-0">
-                      <span className="tabular block text-sm font-semibold text-content">
+                      <span className="tabular block text-[0.97rem] font-bold text-ref-ink">
                         {coverageLabel(cover, period?.insight?.days_logged ?? 0)}
                       </span>
-                      <span className="block text-xs text-muted">
+                      <span className="block text-[0.82rem] text-ref-ink-3">
                         {state === "UNKNOWN"
                           ? "no schedule set"
                           : pct !== null
@@ -188,36 +191,63 @@ export function RosterTable({
                   {level === "DAY" ? (
                     <span className="text-subtle">Open the day to read it</span>
                   ) : shown.length > 0 ? (
-                    <ul className="space-y-0.5">
+                    <ul className="space-y-1.5">
                       {shown.map((line, i) => {
                         const time = formatInsightDuration(line.minutes);
                         return (
-                          <li key={`${line.head}-${i}`} className="leading-snug text-content">
+                          <li
+                            key={`${line.head}-${i}`}
+                            className="flex items-center gap-2.5 leading-snug text-ref-ink"
+                          >
+                            <span
+                              aria-hidden
+                              className={`grid size-6 shrink-0 place-items-center rounded-[0.4rem] ${WORK_CHIP[i % WORK_CHIP.length]}`}
+                            >
+                              {(() => {
+                                const Glyph = WORK_ICON[i % WORK_ICON.length];
+                                return <Glyph size={16} />;
+                              })()}
+                            </span>
                             <span className="font-medium">{line.head}</span>
-                            {time ? <span className="tabular text-muted"> &mdash; {time}</span> : null}
+                            {time ? (
+                              <span className="tabular text-ref-ink-2">&mdash; {time}</span>
+                            ) : null}
                           </li>
                         );
                       })}
-                      {rest > 0 ? <li className="text-xs text-subtle">+{rest} more</li> : null}
+                      {rest > 0 ? (
+                        <li className="pl-8 text-[0.8rem] text-ref-ink-3">+{rest} more</li>
+                      ) : null}
                     </ul>
                   ) : period?.status === "EMPTY" ? (
                     <span className="text-subtle">No worklogs submitted</span>
                   ) : period?.status === "FAILED" ? (
-                    <span className="text-subtle">Could not be read</span>
+                    <span className="text-subtle">Insight unavailable</span>
                   ) : (
                     <span className="text-subtle">Pending</span>
                   )}
                 </TD>
 
+                {/* ── One date, or a count ──────────────────────────────────
+                    Three dates and a "+3" made this the widest cell in the row,
+                    and the width it took came out of Main Work beside it —
+                    whose lines then wrapped and left their durations orphaned
+                    on a line of their own.
+
+                    The render shows a single date. A period missing more than
+                    one says how many instead: the pill exists to say whether to
+                    look, and the dates themselves are on the instructor's own
+                    page, one click away. */}
                 {level === "DAY" ? null : (
                   <TD>
                     {missing.length === 0 ? (
                       <span className="text-subtle">&mdash;</span>
                     ) : (
-                      <Badge tone="danger">
-                        Missing {missing.slice(0, ROW_MISSING).map(shortDay).join(", ")}
-                        {missing.length > ROW_MISSING ? ` +${missing.length - ROW_MISSING}` : ""}
-                      </Badge>
+                      <span className="inline-flex whitespace-nowrap rounded-full bg-ref-danger-soft px-3 py-1 text-[0.8rem] font-semibold text-ref-danger">
+                        {missing.length === 1
+                          ? `Missing ${shortDay(missing[0]!)}`
+                          : `${missing.length} days missing`}
+                      </span>
                     )}
                   </TD>
                 )}
@@ -243,3 +273,16 @@ export function RosterTable({
     </TableWrap>
   );
 }
+
+/** The reference cycles pastel chips down a Main Work cell. */
+/* The glyph cycles with the colour, in step with `WORK_CHIP`. These activity
+   names come out of the extraction and are not a fixed vocabulary, so an icon
+   cannot claim to MEAN teaching or learning the way the render's fixed set
+   does — but every row carrying the same lightbulb read as unfinished. */
+const WORK_ICON = [IconLearning, IconUsers, IconReport, IconCalendar, IconAnalytics];
+
+const WORK_CHIP = [
+  "bg-ref-primary-soft text-ref-primary",
+  "bg-ref-success-soft text-ref-success",
+  "bg-ref-purple-soft text-ref-purple",
+];

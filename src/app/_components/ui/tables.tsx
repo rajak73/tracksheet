@@ -23,7 +23,14 @@ import {
  * is what keeps the final column off whatever border the surrounding card
  * already draws.
  */
-const COLUMN_RULE = "border-r border-line last:border-r-0";
+/**
+ * No column rule.
+ *
+ * The reference tables have NO vertical gridlines — columns are separated by
+ * whitespace and alignment, and rows by a single hairline. A grid of boxes is
+ * the specific look those renders avoid.
+ */
+const COLUMN_RULE = "";
 
 /**
  * The box a table scrolls inside — both ways.
@@ -144,8 +151,8 @@ export function THead({
                thead's background does not paint behind a sticky cell, so the
                header would be transparent and the rows would scroll visibly
                through it rather than under it. */
-            "sticky top-0 z-10 border-b border-line bg-primary-subtle",
-            "text-xs font-semibold uppercase tracking-wide text-primary-text",
+            "sticky top-0 z-10 border-b border-ref-line bg-ref-thead",
+            "text-[0.82rem] font-semibold text-ref-ink-2",
             c.align === "right" ? "text-right" : "text-left",
           );
           /* Padding is NOT in `base`. A sortable header puts it on the button
@@ -158,7 +165,7 @@ export function THead({
 
           if (!sortable) {
             return (
-              <th key={c.label} scope="col" className={cx(base, "px-4 py-2.5")}>
+              <th key={c.label} scope="col" className={cx(base, "px-5 py-3.5")}>
                 {c.label}
               </th>
             );
@@ -175,8 +182,8 @@ export function THead({
                 type="button"
                 onClick={() => onSort!(c.sortKey!)}
                 className={cx(
-                  "flex w-full items-center gap-1 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-primary-text",
-                  "transition-colors hover:bg-primary/10",
+                  "flex w-full items-center gap-1 px-5 py-3.5 text-[0.82rem] font-semibold text-ref-ink-2",
+                  "transition-colors hover:bg-ref-primary-soft/50",
                   c.align === "right" ? "justify-end" : "justify-start",
                 )}
               >
@@ -221,7 +228,7 @@ export function TR({
       data-selected={selected ? "true" : undefined}
       className={cx(
         "transition-colors",
-        selected ? "bg-primary-subtle" : "hover:bg-hovered",
+        selected ? "bg-ref-primary-soft" : "hover:bg-ref-page/70",
         onClick && "cursor-pointer",
       )}
     >
@@ -249,10 +256,11 @@ export function TD({
       className={cx(
         COLUMN_RULE,
         // The row rule, which used to be `divide-y` on `TBody` — see `Table`.
-        "border-b border-line",
-        "px-4 py-3",
+        "border-b border-ref-line",
+        // Reference row rhythm: comfortable vertical padding, generous gutters.
+        "px-5 py-4 text-[0.92rem]",
         align === "right" ? "text-right tabular" : "",
-        strong ? "font-medium text-content" : "text-muted",
+        strong ? "font-semibold text-ref-ink" : "text-ref-ink-2",
         className,
       )}
     >

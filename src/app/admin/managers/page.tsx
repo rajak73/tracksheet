@@ -110,7 +110,7 @@ export default function AdminManagersPage() {
   const rows = data?.managers ?? [];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
         title="Managers"
         description="Every manager and the performance of the instructors who report to them."

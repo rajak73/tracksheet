@@ -97,7 +97,7 @@ export default function AdminInstructorsPage() {
 
   if (loading) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
         <PageHeader title="Instructors" description="Every instructor across all universities." />
         <TableSkeleton cols={7} />
       </div>
@@ -105,7 +105,7 @@ export default function AdminInstructorsPage() {
   }
   if (error) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
         <PageHeader title="Instructors" />
         <ErrorState message="Unable to load instructors" detail={error} onRetry={reload} />
       </div>
@@ -116,7 +116,7 @@ export default function AdminInstructorsPage() {
   const isEmpty = data.total === 0 && !query.trim();
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader
         title="Instructors"
         description="Every instructor across all universities."

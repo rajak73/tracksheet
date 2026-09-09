@@ -13,7 +13,7 @@ type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 type ButtonSize = "sm" | "md";
 
 const BUTTON_BASE =
-  "inline-flex items-center justify-center gap-1.5 rounded-control font-medium " +
+  "inline-flex items-center justify-center gap-2 rounded-ref-control font-semibold " +
   "transition-[background-color,box-shadow,transform] duration-150 active:translate-y-px " +
   "disabled:cursor-not-allowed disabled:opacity-50 disabled:active:translate-y-0";
 
@@ -22,15 +22,16 @@ const BUTTON_BASE =
    the point: a fully flat button reads inert, a springy one reads like a
    template's idea of "delightful". */
 const BUTTON_VARIANT: Record<ButtonVariant, string> = {
-  primary: "bg-primary text-white shadow-card hover:bg-primary-hover hover:shadow-raised",
-  secondary: "border border-line-strong bg-surface text-content hover:bg-hovered",
-  ghost: "text-muted hover:bg-hovered hover:text-content",
-  danger: "bg-danger text-white shadow-card hover:opacity-90 hover:shadow-raised",
+  /* The reference's one blue, white label, soft elevation. */
+  primary: "bg-ref-primary text-white shadow-ref-sm hover:bg-ref-primary-hover",
+  secondary: "border border-ref-line-strong bg-ref-surface text-ref-ink-2 hover:bg-ref-page",
+  ghost: "text-ref-ink-2 hover:bg-ref-primary-soft hover:text-ref-primary",
+  danger: "bg-ref-danger text-white shadow-ref-sm hover:opacity-90",
 };
 
 const BUTTON_SIZE: Record<ButtonSize, string> = {
-  sm: "px-2.5 py-1.5 text-sm",
-  md: "px-3.5 py-2 text-sm",
+  sm: "h-10 px-4 text-[0.9rem]",
+  md: "h-11 px-5 text-[0.95rem]",
 };
 
 export function Button({

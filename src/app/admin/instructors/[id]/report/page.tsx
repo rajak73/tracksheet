@@ -42,7 +42,7 @@ export default function AdminInstructorReportPage({
 
   if (loading) {
     return (
-      <div className="space-y-5">
+      <div className="space-y-6">
         <PageHeader title="Instructor Details" />
         <TableSkeleton cols={4} />
       </div>
@@ -50,7 +50,7 @@ export default function AdminInstructorReportPage({
   }
   if (error || !data) {
     return (
-      <div className="space-y-5">
+      <div className="space-y-6">
         <PageHeader title="Instructor Details" />
         <ErrorState
           message="Unable to load this instructor"
@@ -64,7 +64,7 @@ export default function AdminInstructorReportPage({
   const { instructor } = data;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
         breadcrumb={
           <Breadcrumb

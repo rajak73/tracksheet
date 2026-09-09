@@ -16,7 +16,7 @@ import {
 /* ── Forms ─────────────────────────────────────────────────────────────── */
 
 export const inputClass =
-  "w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-sm text-content " +
+  "w-full rounded-ref-control border border-ref-line-strong bg-ref-surface px-3.5 py-2.5 text-[0.94rem] text-ref-ink " +
   "placeholder:text-subtle focus:border-primary focus:outline-none " +
   "focus:ring-2 focus:ring-primary/20 disabled:opacity-60";
 
@@ -161,7 +161,7 @@ export function FilterBar({
 }) {
   const trailing = actions || (onClear && isFiltered);
   return (
-    <div className="flex flex-wrap items-end gap-3 rounded-card border border-line bg-surface px-4 py-3.5 shadow-card">
+    <div className="flex flex-wrap items-end gap-5 rounded-ref-card border border-ref-line bg-ref-surface px-6 py-5 shadow-ref">
       {children}
       {trailing ? (
         <div className="ml-auto flex items-end gap-2">
@@ -196,18 +196,34 @@ export function SegmentedTabs<T extends string>({
   options,
   onChange,
   label,
+  size = "md",
 }: {
   value: T;
   options: ReadonlyArray<{ value: T; label: string }>;
   onChange: (next: T) => void;
   /** Names the group for a screen reader — "View", "Period". */
   label: string;
+  /**
+   * `sm` matches the 44px control height a filter bar's inputs use.
+   *
+   * The default stands alone on the canvas, where the render draws it taller
+   * than an input. Inside a filter bar that extra height made this the tallest
+   * thing in an `items-end` row, so its label rode 8px above every other
+   * label and the whole bar read as misaligned.
+   */
+  size?: "md" | "sm";
 }) {
+  const small = size === "sm";
   return (
     <div
       role="group"
       aria-label={label}
-      className="inline-flex gap-1 rounded-control border border-line bg-surface p-1"
+      /* The reference segmented control: a light track, a solid blue pill on
+         the selected option, and no border on the unselected ones. */
+      className={cx(
+        "inline-flex items-center gap-1 rounded-ref-control border border-ref-line bg-ref-surface",
+        small ? "h-11 p-1" : "p-1.5",
+      )}
     >
       {options.map((o) => (
         <button
@@ -216,10 +232,11 @@ export function SegmentedTabs<T extends string>({
           onClick={() => onChange(o.value)}
           aria-pressed={value === o.value}
           className={cx(
-            "rounded-[calc(var(--radius-control)-2px)] px-4 py-1.5 text-sm font-semibold transition-colors",
+            "rounded-[0.5rem] text-[0.95rem] font-semibold transition-colors",
+            small ? "h-full px-5" : "px-6 py-2",
             value === o.value
-              ? "bg-primary text-white"
-              : "text-muted hover:bg-primary-subtle hover:text-primary-text",
+              ? "bg-ref-primary text-white shadow-ref-sm"
+              : "text-ref-ink-2 hover:bg-ref-primary-soft hover:text-ref-primary",
           )}
         >
           {o.label}

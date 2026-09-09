@@ -88,35 +88,125 @@
      native controls dark inside our light UI. */
   color-scheme: light;
 
+  /* ═══════════════════════════════════════════════════════════════════════
+     THE REFERENCE PALETTE — MEASURED, NOT ESTIMATED.
+
+     Sampled with Pillow from the ten generated renders in
+     ~/Desktop/tracksheet-refs, all 1672 x 941. Every value below came out of
+     the actual pixels; where a figure is a median it says so, because the
+     renders are generated mockups and differ from each other by a few pixels.
+
+     The estimates this replaced were wrong in two ways worth recording: the
+     sidebar was set to 285px against a measured median of 318, and the rail
+     was near-white against a measured #f2f8fe, which is visibly blue.
+
+     Everything below is ONE source. A blue that appears on a button, an active
+     nav row, a ring and a table header is the same token in all four places.
+     ═══════════════════════════════════════════════════════════════════════ */
+
+  /* Canvas is a cool blue-white, never plain #fff. Layering reads
+     CANVAS -> WHITE CARD -> SOFT BLUE PANEL. */
+  --ref-page-bg: #f8fbfe;
+  --ref-sidebar-bg: #f3f8fe;
+  --ref-surface: #ffffff;
+  /* Hero banners, AI panels and total strips. */
+  --ref-surface-blue: #e6f2fe;
+  --ref-surface-blue-strong: #dcecfd;
+
+  /* One blue. Buttons, links, active nav, selected tab, rings, progress.
+     Sampled #066dfd on the dashboard CTA and #005ffd on a selected tab; the
+     renders vary, and this sits between them. */
+  --ref-primary: #0668fd;
+  --ref-primary-hover: #0553d4;
+  --ref-primary-soft: #dff0fe;
+
+  /* Title ink sampled at #00002c — a very dark blue-black, not a grey navy. */
+  --ref-text-primary: #0a1633;
+  --ref-text-secondary: #5f6994;
+  --ref-text-muted: #8c96b0;
+
+  --ref-border: #eef3f9;
+  --ref-border-strong: #dde6f1;
+  --ref-table-header: #f1f6fd;
+
+  --ref-success: #17a34a;
+  --ref-success-soft: #dbf7e8;
+  --ref-warning: #f5891f;
+  --ref-warning-soft: #feeae2;
+  --ref-danger: #ef4a63;
+  --ref-danger-soft: #fee6eb;
+  --ref-purple: #6d5cf6;
+  --ref-purple-soft: #e8e8fd;
+
+  /* Very soft, blue-tinted. The renders carry almost no elevation. */
+  --ref-shadow: 0 1px 2px rgb(15 30 54 / 0.04), 0 4px 16px rgb(15 30 54 / 0.05);
+  --ref-shadow-sm: 0 1px 2px rgb(15 30 54 / 0.05);
+
+  /* ── Geometry, measured at the renders' native 1672 x 941 ────────────────
+     Read by column/row MEDIAN, not by first-difference: the renders carry
+     content noise in the same x-range as the sidebar border, and a plain edge
+     scan locks onto a card edge or a glyph instead of the chrome.
+     Sidebar: 286 of [286 286 286 286 286 286 287 287 287] — the bg ends at
+              285 and the canvas begins at 287 on every render that shows it.
+     Header:  91  — the border band is y=91..92, canvas from 93. */
+  --ref-sidebar-w: 17.875rem;  /* 286px */
+  --ref-header-h: 5.6875rem;   /* 91px  */
+  --ref-page-x: 2.5rem;        /* 40px  */
+  --ref-page-y: 1.75rem;       /* 28px  */
+  --ref-section-gap: 1.5rem;   /* 24px  */
+  --ref-card-gap: 1.25rem;     /* 20px  */
+  --ref-radius-card: 0.875rem; /* 14px */
+  --ref-radius-panel: 1rem;    /* 16px */
+  --ref-radius-control: 0.625rem;
+  /* ── The dashboard hero band, measured on 01-instructor-dashboard ───────
+     Band rect x 324..1640, y 118..348 -> 230 tall inside a 40px page gutter.
+     Its ground is not flat: a horizontal ramp that lifts to #ecf5fd around
+     two thirds across and falls back to the base at both ends. The extracted
+     illustration carries that same ramp in its own pixels, so painting the
+     band flat is what put a visible rectangle around it. */
+  --ref-hero-h: 14.375rem;     /* 230px */
+  --ref-hero-bg: linear-gradient(90deg, #e5f2fe 0%, #e6f2fe 34%, #ecf5fd 64%, #e6f2fe 90%, #e6f2fe 100%);
+  /* Distance from the band's right edge to the Teach/Learn/Support/Grow panel's
+     LEFT edge: panel 178 wide, inset 26. The illustration ends exactly there. */
+  --ref-hero-aside-w: 11.125rem;   /* 178px */
+  --ref-hero-aside-x: 1.625rem;    /* 26px  */
+  --ref-hero-art-right: 12.75rem;  /* 204px */
+
+  --ref-chip: 3.25rem;         /* 52px */
+  --ref-control-h: 2.75rem;    /* 44px */
+
   /* Page and panel backgrounds, back to front. Cool grey-blue workspace —
      never stark #FFFFFF everywhere, so the layering reads
      NAVY SIDEBAR -> LIGHT WORKSPACE -> WHITE CARD. */
-  --app-canvas: #f7f9fc;
-  --app-surface: #ffffff;
+  /* Canvas and card white are the SAME values the reference layer measures —
+     aliased, not restated. Two literals for one colour is how the canvas
+     stayed at the old #f6fafe after the measured value moved to #f8fbfe. */
+  --app-canvas: var(--ref-page-bg);
+  --app-surface: var(--ref-surface);
   --app-surface-sunken: #f8fafc;
   --app-surface-hover: #f1f5f9;
 
   /* Text, in descending emphasis. `text` shares the navy family below —
      the reference keeps body text and the brand navy in one hue rather
      than a separate near-black. */
-  --app-text: #162238;
-  --app-text-muted: #526074;
-  --app-text-subtle: #64748b;
+  --app-text: var(--ref-text-primary);
+  --app-text-muted: var(--ref-text-secondary);
+  --app-text-subtle: var(--ref-text-muted);
   --app-text-inverted: #ffffff;
 
-  --app-border: #d9e2ef;
+  --app-border: var(--ref-border);
   /* Subtle border for inner rules that must not compete with the card edge. */
-  --app-border-subtle: #edf2f7;
-  --app-border-strong: #cbd5e1;
+  --app-border-subtle: #f2f6fb;
+  --app-border-strong: var(--ref-border-strong);
 
   /* Brand interaction colour: Enterprise Blue. Primary buttons, links, active
      indicators, selected controls, the primary chart series — nothing
      decorative, so its presence always means "this is interactive". The
      sidebar's navy is a separate token set below (structural, not
      interactive). */
-  --app-primary: #1467e8;
-  --app-primary-hover: #0f52c4;
-  --app-primary-subtle: #eff6ff;
+  --app-primary: var(--ref-primary);
+  --app-primary-hover: var(--ref-primary-hover);
+  --app-primary-subtle: var(--ref-primary-soft);
   /* The same pale blue, one step stronger, for the "you are here" period on a
      sheet header. It is `--app-primary` washed over `--app-primary-subtle` and
      RESOLVED to an opaque colour rather than left as an alpha over it — those
@@ -173,8 +263,8 @@
 
   /* Deliberately shallow. Depth here comes from borders and background
      steps, not drop shadows — cards must not look like floating balloons. */
-  --app-shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.05);
-  --app-shadow: 0 2px 6px -1px rgb(15 23 42 / 0.08), 0 1px 2px -1px rgb(15 23 42 / 0.05);
+  --app-shadow-sm: 0 1px 2px rgb(15 30 54 / 0.05);
+  --app-shadow: 0 1px 2px rgb(15 30 54 / 0.04), 0 4px 16px rgb(15 30 54 / 0.05);
 
   /* ── The sidebar is a light rail, not a dark anchor ──────────────────────
      It was a navy surface, which made the product read as a dark dashboard
@@ -187,13 +277,13 @@
      white pill to be seen; on white, a soft blue wash plus blue text is the
      stronger signal and the quieter one, and the accent below draws the short
      indicator bar at the item's leading edge. */
-  --app-sidebar-bg: #ffffff;
+  --app-sidebar-bg: #f2f8fe;
   --app-sidebar-text: #162238;
   --app-sidebar-text-muted: #64748b;
   --app-sidebar-border: #e8eef7;
   --app-sidebar-hover-bg: #f1f5f9;
-  --app-sidebar-active-bg: #eff6ff;
-  --app-sidebar-active-accent: #1467e8;
+  --app-sidebar-active-bg: #dff0fe;
+  --app-sidebar-active-accent: #0668fd;
 
   /* The thirteen categorical hues are gone with the palette they coloured.
 
@@ -209,8 +299,41 @@
   --hatch-line: #cbd5e1;
 }
 
-
 @theme inline {
+  /* ── The reference palette, as utilities ────────────────────────────────
+     `bg-ref-surface`, `text-ref-primary`, `border-ref` and so on. The legacy
+     semantic tokens below stay so nothing breaks mid-migration; new work uses
+     these. */
+  --color-ref-page: var(--ref-page-bg);
+  --color-ref-sidebar: var(--ref-sidebar-bg);
+  --color-ref-surface: var(--ref-surface);
+  --color-ref-blue: var(--ref-surface-blue);
+  --color-ref-blue-strong: var(--ref-surface-blue-strong);
+  --color-ref-primary: var(--ref-primary);
+  --color-ref-primary-hover: var(--ref-primary-hover);
+  --color-ref-primary-soft: var(--ref-primary-soft);
+  --color-ref-ink: var(--ref-text-primary);
+  --color-ref-ink-2: var(--ref-text-secondary);
+  --color-ref-ink-3: var(--ref-text-muted);
+  --color-ref-line: var(--ref-border);
+  --color-ref-line-strong: var(--ref-border-strong);
+  --color-ref-thead: var(--ref-table-header);
+  --color-ref-success: var(--ref-success);
+  --color-ref-success-soft: var(--ref-success-soft);
+  --color-ref-warning: var(--ref-warning);
+  --color-ref-warning-soft: var(--ref-warning-soft);
+  --color-ref-danger: var(--ref-danger);
+  --color-ref-danger-soft: var(--ref-danger-soft);
+  --color-ref-purple: var(--ref-purple);
+  --color-ref-purple-soft: var(--ref-purple-soft);
+
+  --radius-ref-card: var(--ref-radius-card);
+  --radius-ref-panel: var(--ref-radius-panel);
+  --radius-ref-control: var(--ref-radius-control);
+
+  --shadow-ref: var(--ref-shadow);
+  --shadow-ref-sm: var(--ref-shadow-sm);
+
   --color-canvas: var(--app-canvas);
   --color-surface: var(--app-surface);
   --color-sunken: var(--app-surface-sunken);

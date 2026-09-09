@@ -530,7 +530,7 @@ function DepartureDialog({
         </div>
       }
     >
-      <div className="space-y-4">
+      <div className="space-y-6">
         {needsSuccessor ? (
           <Field
             label="Who takes over their roster?"

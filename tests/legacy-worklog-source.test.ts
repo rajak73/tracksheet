@@ -130,12 +130,19 @@ describe("one instructor's recorded days", () => {
 describe("no feature counts the same work twice", () => {
   test("the roster's hours and the dashboard's hours come from one source", async () => {
     /* Both read `WorklogEntry` now. If one of them were still summing the old
-       table as well, the same four hours would appear in both totals and the
-       dashboard would exceed the roster. */
+       table as well, the same four hours would be counted twice and this
+       instructor's total would come back doubled.
+
+       Asserted about THIS instructor, not summed across the roster: other
+       files in the suite write their own worklogs on their own dates, and a
+       roster-wide total makes this test depend on what they happened to do.
+       It did — the seeded window moves with the calendar, and the day another
+       file writes drifted onto this one. */
     const roster = await admin.get(`/api/manager/worklog?from=${DATE}&to=${DATE}&all=1`);
-    const rosterMinutes = (roster.body as {
-      instructors: Array<{ recordedMinutes?: number }>;
-    }).instructors.reduce((n, r) => n + (r.recordedMinutes ?? 0), 0);
-    expect(rosterMinutes).toBe(MINUTES);
+    const mine = (roster.body as {
+      instructors: Array<{ instructorId: string; recordedMinutes?: number }>;
+    }).instructors.find((r) => r.instructorId === instructorId);
+    expect(mine, "the instructor is missing from the roster").toBeTruthy();
+    expect(mine!.recordedMinutes).toBe(MINUTES);
   });
 });
