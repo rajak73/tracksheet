@@ -154,7 +154,7 @@ export default function InstructorDashboardPage() {
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       {/* ── The top bar's second line ─────────────────────────────────────
           The reference header is two lines: the page name, and a muted line
           under it. This page published only a title, so its bar sat a line
@@ -214,9 +214,9 @@ export default function InstructorDashboardPage() {
             <p className="text-[1rem] font-semibold uppercase tracking-[0.12em] text-ref-ink-2">
               {greeting}
             </p>
-            <h2 className="mt-3 flex items-center gap-3 text-[3.5rem] font-extrabold leading-none tracking-tight text-ref-ink">
+            <h2 className="mt-3 flex items-center gap-3 text-[2.75rem] font-extrabold leading-none tracking-tight text-ref-ink 2xl:text-[3.5rem]">
               {firstName || "Welcome"}
-              <span aria-hidden className="text-[2.75rem]">👋</span>
+              <span aria-hidden className="text-[2.25rem] 2xl:text-[2.75rem]">👋</span>
             </h2>
             <p className="mt-5 max-w-[26rem] text-[1.15rem] leading-7 text-ref-ink-2">
               Thanks for showing up and making a difference in our learners&rsquo; journey.
@@ -246,7 +246,7 @@ export default function InstructorDashboardPage() {
       {todayData.loading && !todayData.data ? (
         <StatGridSkeleton tiles={3} />
       ) : (
-        <div className="grid gap-5 lg:grid-cols-3">
+        <div className="grid gap-4 lg:grid-cols-3">
           <Card className="flex items-center gap-4 px-5 py-5">
             <span
               aria-hidden
@@ -305,7 +305,7 @@ export default function InstructorDashboardPage() {
         </div>
       )}
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)]">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)]">
         {/* ── What the week went on ───────────────────────────────────────
             The canonical week, heaviest first — the order the aggregation
             already returns. No ranking of this page's own. Each row is its own

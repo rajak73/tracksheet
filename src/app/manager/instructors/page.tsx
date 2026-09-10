@@ -47,6 +47,7 @@ import {
   PageHeader,
   SearchInput,
   Select,
+  StatusPill,
   StripStat,
   SummaryStrip,
   Table,
@@ -57,11 +58,33 @@ import {
   THead,
   TR,
 } from "@/app/_components/ui";
+import { Avatar } from "@/app/_components/AccountDialogs";
 import { ConfirmDialog, useToast } from "@/app/_components/interactive";
 import { apiGet, apiSend, fetchMe, useLoad } from "@/app/_lib/api";
-import { formatHours, humanizeCode } from "@/app/_lib/format";
+import { formatDayAs, formatHours, humanizeCode } from "@/app/_lib/format";
 import { IconClock, IconUsers } from "@/app/_components/icons";
 import { type InstructorPerf } from "@/app/_components/PerformanceLists";
+
+/** One pending request, as `/api/manager/leave` returns it. */
+type LeaveRow = {
+  id: string;
+  instructorId: string;
+  name: string;
+  avatarUrl: string | null;
+  employeeCode: string | null;
+  startDate: string;
+  endDate: string;
+  status: string;
+  reason: string | null;
+  requestedAt: string;
+};
+
+/** "5 Oct 2026", or "5 \u2013 7 Oct 2026" when it spans days. */
+function leaveDates(row: { startDate: string; endDate: string }): string {
+  const to = formatDayAs(row.endDate, { day: "numeric", month: "short", year: "numeric" });
+  if (row.startDate === row.endDate) return to;
+  return `${formatDayAs(row.startDate, { day: "numeric", month: "short" })} \u2013 ${to}`;
+}
 
 type Instructor = {
   id: string;
@@ -134,6 +157,60 @@ export default function ManagerInstructorsPage() {
   }, []);
 
   const { data, error, loading, reload } = useLoad(load, "manager-roster");
+
+  /* ── Leave waiting on this manager ──────────────────────────────────────
+   * The roster page, because deciding somebody's leave IS roster
+   * administration — and because the manager dashboard's composition is
+   * settled and a queue does not belong in it.
+   *
+   * One request for the whole roster. `/api/instructors/:id/leave` answers for
+   * one person and would be a query per row here; this endpoint narrows to the
+   * caller's own people on the server, from the session. */
+  const loadLeave = useCallback(
+    () =>
+      apiGet<{ leaveRequests: LeaveRow[] }>(
+        "/api/manager/leave?status=PENDING",
+        "Could not load leave requests.",
+      ),
+    [],
+  );
+  const leave = useLoad(loadLeave, "manager-pending-leave");
+  const pending = useMemo(() => leave.data?.leaveRequests ?? [], [leave.data]);
+
+  /* Which row is mid-decision, so its two buttons can be disabled without
+     freezing the others. A leave decision is authoritative business state and
+     a double click must not be able to send it twice. */
+  const [deciding, setDeciding] = useState<string | null>(null);
+
+  const decide = useCallback(
+    async (row: LeaveRow, status: "APPROVED" | "REJECTED") => {
+      setDeciding(row.id);
+      try {
+        await apiSend(
+          `/api/instructors/${row.instructorId}/leave/${row.id}`,
+          "PATCH",
+          { status },
+          "Could not record that decision.",
+        );
+        toast(
+          "success",
+          status === "APPROVED"
+            ? `Leave approved for ${row.name}. Those days are no longer expected.`
+            : `Leave rejected for ${row.name}. Those days are still expected.`,
+        );
+        await leave.reload();
+      } catch (e) {
+        toast("danger", e instanceof Error ? e.message : "Could not record that decision.");
+        /* Reloaded on failure too: the usual reason a decision is refused is
+           that somebody else already made it, and the list must then stop
+           offering it. */
+        await leave.reload();
+      } finally {
+        setDeciding(null);
+      }
+    },
+    [leave, toast],
+  );
 
   const rows = useMemo(() => {
     let out = data?.rows ?? [];
@@ -264,6 +341,65 @@ export default function ManagerInstructorsPage() {
             label="working hours this week"
           />
         </SummaryStrip>
+      ) : null}
+
+      {/* ── Requests waiting on a decision ──────────────────────────────────
+          Drawn only when there are some. An empty queue is not news, and a card
+          saying "nothing to approve" on every visit is furniture. Its own load
+          failure is reported here rather than taking the roster down with it. */}
+      {leave.error && !leave.data ? (
+        <Card className="mb-4">
+          <CardHeader title="Leave requests" />
+          <div className="px-5 pb-5">
+            <ErrorState message="Could not load leave requests." onRetry={leave.reload} />
+          </div>
+        </Card>
+      ) : pending.length > 0 ? (
+        <Card className="mb-4">
+          <CardHeader
+            title={`${pending.length} leave request${pending.length === 1 ? "" : "s"} waiting`}
+            description="Approving removes those days from what the instructor is expected to file."
+          />
+          <CardList>
+            {pending.map((row) => (
+              <CardListItem
+                key={row.id}
+                title={
+                  <span className="flex items-center gap-2.5">
+                    <Avatar name={row.name} avatarUrl={row.avatarUrl} size={36} />
+                    {row.name}
+                  </span>
+                }
+                subtitle={
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="tabular">{leaveDates(row)}</span>
+                    <StatusPill status={row.status} />
+                    {row.reason ? <span className="text-muted">{row.reason}</span> : null}
+                  </span>
+                }
+                trailing={
+                  <span className="flex shrink-0 items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={deciding !== null}
+                      onClick={() => void decide(row, "REJECTED")}
+                    >
+                      Reject
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={deciding !== null}
+                      onClick={() => void decide(row, "APPROVED")}
+                    >
+                      {deciding === row.id ? "Saving\u2026" : "Approve"}
+                    </Button>
+                  </span>
+                }
+              />
+            ))}
+          </CardList>
+        </Card>
       ) : null}
 
       <Card>

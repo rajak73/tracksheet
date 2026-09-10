@@ -28,7 +28,7 @@ export default function InstructorReportPage() {
     <div className="space-y-6">
       <PageHeader
         title="My report"
-        description="Your recorded work and deliverable progress, week by week. Only your own records are shown."
+        description="Your recorded work and deliverable progress, week by week."
       />
       {loading ? (
         <TableSkeleton cols={5} />

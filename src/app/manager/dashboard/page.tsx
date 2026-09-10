@@ -264,15 +264,19 @@ export default function ManagerDashboardPage() {
   const loading = roster.loading && !roster.data;
 
   return (
-    /* ── The render's own gutters, page-locally ────────────────────────────
+    /* ── Gutters, page-locally ─────────────────────────────────────────────
      * The shell lays every screen out on a 40px gutter and 28px of top
-     * padding. This render uses 32px and 21px, and those eight and nine pixels
-     * are what put every card on this page slightly narrower and slightly
-     * lower than the reference.
+     * padding. The render this page was built against uses 32px and 21px.
      *
-     * Corrected here by pulling the page back out rather than by changing the
-     * shell, which would move every other screen in the product. */
-    <div className="lg:-mx-2 lg:-mt-[9px]">
+     * 16px, not 32: the owner looked at the real thing on a laptop and the band
+     * down each side read as waste rather than as margin. The render is 1672px
+     * wide, where 32px is a fifth of a card's width; on a 1440px screen the
+     * same 32px is a quarter of one, and the cards are what people are trying
+     * to read. So the gutter is halved and the width goes to them.
+     *
+     * Done by pulling this page back out rather than by changing the shell,
+     * which would move every other screen in the product. */
+    <div className="lg:-mx-6 lg:-mt-[9px]">
       {/* On desktop the bar draws the title and this renders an empty spacer,
           whose margin pushed the whole page 16px below the render. Cancelled
           here only — `PageHeader` is shared and every other screen keeps it. */}
@@ -334,7 +338,7 @@ export default function ManagerDashboardPage() {
           Roughly 56/42 in the render, which is the split that lets an
           instructor row read on one line on the left while the focus list
           keeps its bars readable on the right. */}
-      <div className="mt-[1.125rem] grid gap-[1.125rem] xl:grid-cols-[minmax(0,1.34fr)_minmax(0,1fr)]">
+      <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1.34fr)_minmax(0,1fr)]">
         {/* ── Needs Attention ───────────────────────────────────────────── */}
         <Card className="flex flex-col">
           <div className="flex items-center justify-between gap-3 px-6 pb-3 pt-4">
@@ -354,7 +358,7 @@ export default function ManagerDashboardPage() {
             </ButtonLink>
           </div>
 
-          <div className="flex flex-col gap-5 px-6 pb-5">
+          <div className="flex flex-col gap-3 px-6 pb-5">
             {loading ? (
               <TableSkeleton rows={3} cols={1} />
             ) : attention.length === 0 ? (
@@ -369,26 +373,53 @@ export default function ManagerDashboardPage() {
                 return (
                   <div
                     key={row.instructorId}
-                    className="flex items-center gap-4 rounded-ref-card border border-ref-line px-4 py-3.5"
+                    className="flex items-center gap-3 rounded-ref-card border border-ref-line px-3.5 py-3 2xl:gap-4 2xl:px-4 2xl:py-3.5"
                   >
-                    <Avatar name={row.name} avatarUrl={row.avatarUrl} size={48} />
+                    {/* 44px, not the render's 48: `Avatar` sizes itself with an
+                        inline style, so a responsive utility class cannot win
+                        against it, and one size that fits both widths beats a
+                        class that silently does nothing. */}
+                    <Avatar name={row.name} avatarUrl={row.avatarUrl} size={44} />
 
-                    <div className="min-w-0 w-[10.5rem] shrink-0">
-                      <p className="truncate text-[1.02rem] font-bold text-ref-ink">{row.name}</p>
-                      <p className="tabular text-[0.9rem] text-ref-ink-2">
+                    {/* ── Sized by its CONTENT, not by a share ──────────────
+                        This block was a hard 10.5rem, then a flex share. Both
+                        were wrong for the same reason: a name is short, so the
+                        column kept whatever it did not use and left a band of
+                        empty space between "0 of 5 worklogs" and the pill —
+                        while the pill, which is the longest thing in the row,
+                        wrapped for want of exactly that width.
+
+                        It now takes what it needs and no more, capped so a very
+                        long name truncates rather than pushing the pill out.
+                        Everything left over goes to the block that has
+                        something to say with it. */}
+                    <div className="min-w-0 max-w-[11rem] shrink-0">
+                      <p className="truncate text-[0.97rem] font-bold text-ref-ink 2xl:text-[1.02rem]">
+                        {row.name}
+                      </p>
+                      <p className="tabular text-[0.88rem] text-ref-ink-2">
                         {cover?.coveredDays ?? 0} of {cover?.expectedDays ?? 0} worklogs
                       </p>
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      {/* Two dates then a count. The render shows at most two,
-                          and a pill listing five wraps to a second line and
-                          takes the width the button beside it needs. */}
-                      <span className="inline-flex max-w-full items-center truncate rounded-full bg-ref-danger-soft px-3 py-1 text-[0.86rem] font-semibold text-ref-danger">
-                        Missing {missing.slice(0, 2).map(shortDay).join(", ")}
-                        {missing.length > 2 ? ` +${missing.length - 2}` : ""}
+                      {/* ── As many dates as the render shows, and no more ───
+                          One missing day is named. Two are both named. Three or
+                          more name the FIRST and count the rest — which is what
+                          keeps the pill on one line.
+
+                          Listing two of five instead ran the pill onto a second
+                          line at laptop widths, and a two-line pill pushes every
+                          row taller for no extra information: the line beneath
+                          already says how many are pending, and the dates
+                          themselves are one click away. */}
+                      <span className="inline-flex items-center rounded-full bg-ref-danger-soft px-2.5 py-1 text-[0.82rem] font-semibold leading-snug text-ref-danger 2xl:px-3 2xl:text-[0.86rem]">
+                        Missing{" "}
+                        {missing.length <= 2
+                          ? missing.map(shortDay).join(", ")
+                          : `${shortDay(missing[0]!)} +${missing.length - 1}`}
                       </span>
-                      <p className="mt-1.5 truncate text-[0.85rem] text-ref-ink-3">
+                      <p className="mt-1.5 text-[0.82rem] leading-snug text-ref-ink-3 2xl:text-[0.85rem]">
                         {missing.length === 1
                           ? "1 worklog pending this week."
                           : `${missing.length} worklogs pending this week.`}
@@ -484,7 +515,7 @@ export default function ManagerDashboardPage() {
       </div>
 
       {/* ── The roster, in one table ──────────────────────────────────────── */}
-      <Card className="mt-[1.125rem]">
+      <Card className="mt-4">
         <div className="flex items-center justify-between gap-3 px-6 pb-3 pt-4">
           <div className="flex items-center gap-2.5">
             <IconActivity size={20} className="text-ref-primary" />

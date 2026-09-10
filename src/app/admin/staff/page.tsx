@@ -244,7 +244,7 @@ export default function AdminStaffPage() {
     <div className="flex h-[calc(100dvh-3rem)] flex-col gap-5 overflow-hidden lg:h-[calc(100dvh-4rem)]">
       <PageHeader
         title="Employees"
-        description="Everybody at every university — managers and instructors in one list. Deactivating somebody revokes access and keeps all of their history."
+        description="Managers and instructors at every university, in one list."
         actions={<Button onClick={() => setCreating(true)}>Add employee</Button>}
       />
 

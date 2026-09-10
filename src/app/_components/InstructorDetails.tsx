@@ -237,7 +237,7 @@ export function InstructorDetails({ instructor }: { instructor: DetailInstructor
   const periodNoun = view === "day" ? "This Day" : view === "week" ? "This Week" : "This Month";
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       {/* ── Who this is, and how their period went ───────────────────────
           One row, as the reference draws it: the person on the left, then the
           two facts that place them in the organisation, then the period's two
@@ -368,7 +368,7 @@ export function InstructorDetails({ instructor }: { instructor: DetailInstructor
           the 1316-wide content area. The middle column used to be wider at the
           summary's expense, which squeezed the activity table until its Time
           column was clipped by the card's own edge. */}
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,0.98fr)_minmax(0,0.7fr)]">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,0.98fr)_minmax(0,0.7fr)]">
         <div className="min-w-0">
           {view === "day" ? (
             <DayView
@@ -685,7 +685,7 @@ function DayView({
   }
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
       <Card>
         <CardHeader title="Worklog Details" />
         {loading ? (

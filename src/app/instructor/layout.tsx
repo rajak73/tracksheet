@@ -29,13 +29,17 @@ export default async function INSTRUCTORLayout({ children }: { children: React.R
   const university = principal.universityId
     ? await prisma.university.findUnique({
         where: { id: principal.universityId },
-        select: { timezone: true },
+        select: { name: true, timezone: true },
       })
     : null;
 
   return (
     <TimeZoneProvider timeZone={university?.timezone ?? null}>
-      <AppShell role="INSTRUCTOR" userName={principal.name}>
+      <AppShell
+      role="INSTRUCTOR"
+      userName={principal.name}
+      universityName={university?.name ?? null}
+    >
         {children}
       </AppShell>
     </TimeZoneProvider>

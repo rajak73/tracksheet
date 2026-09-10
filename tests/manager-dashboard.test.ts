@@ -111,10 +111,14 @@ describe("the manager dashboard's second row", () => {
     }
   });
 
-  test("the missing-dates pill names at most two dates", () => {
-    /* A pill listing five wraps to a second line and takes the width the
-       button beside it needs — the defect the roster table had. */
-    expect(source).toContain("missing.slice(0, 2)");
+  test("the missing-dates pill stays on one line", () => {
+    /* One or two missing days are named; three or more name the first and
+       count the rest. Listing two of five wrapped the pill onto a second line
+       and pushed every row taller for no extra information. */
+    const code = rendered(PAGE);
+    expect(code).toContain("missing.length <= 2");
+    expect(code).toContain("missing.length - 1");
+    expect(code).not.toContain("missing.slice(0, 2)");
   });
 
   test("Team Focus bars are drawn against the largest line, never a target", () => {

@@ -37,9 +37,15 @@ export default function AdminReportsPage() {
   }, []);
 
   const { data: universities, error, loading, reload } = useLoad(load, "admin-reports-universities");
-  const selectedUniversity = universities?.find((u) => u.id === activeId) ?? null;
 
+  /* ── Declared BEFORE it is read ────────────────────────────────────────
+   * `selectedUniversity` sat above this line and referenced `activeId`, which
+   * is a `const` declared below it. That is the temporal dead zone, and it
+   * threw `Cannot access 'activeId' before initialization` on every render —
+   * so this screen was a blank page for every administrator, every time, not
+   * only in some edge case. */
   const activeId = selected || universities?.[0]?.id || "";
+  const selectedUniversity = universities?.find((u) => u.id === activeId) ?? null;
 
   const reportLoad = useCallback(async () => {
     if (!activeId) return null;

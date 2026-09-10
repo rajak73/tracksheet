@@ -414,13 +414,22 @@ export default function AdminDashboardPage() {
                       href={`/admin/instructors/${p.instructorId}/report`}
                       className="min-w-0 flex-1 hover:underline"
                     >
-                      <span className="block truncate text-sm font-medium text-content">
+                      {/* Wraps rather than truncates: a person's name cut in
+                          half is worse than a name on two lines, and this
+                          column is narrow by design. */}
+                      <span className="block text-sm font-medium leading-snug text-content">
                         {p.name}
                       </span>
                       {/* Never, which is not the same as a long time ago — one
                           is somebody who has stopped, the other is somebody who
                           never started. */}
-                      <span className="block truncate text-xs text-muted">
+                      {/* Wraps rather than truncates. This sits in the row's
+                          narrow right-hand column, and "Last recorded 18 Aug ·
+                          Westbrook Institute" does not fit on one line there —
+                          truncating it cut the university name off exactly
+                          where an admin needs it most, since the whole point of
+                          this list is which campus is behind. */}
+                      <span className="block text-xs leading-snug text-muted">
                         {p.lastRecordedOn
                           ? `Last recorded ${shortDay(p.lastRecordedOn)}`
                           : "Never recorded"}{" "}

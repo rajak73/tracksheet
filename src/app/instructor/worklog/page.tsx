@@ -362,8 +362,18 @@ function longDate(iso: string): string {
  */
 const COLUMNS = [
   "Date",
+  /* Deliverable Quantity is NOT a column of its own here.
+   *
+   * It was, and it could not stay aligned: the two cells are separate `<td>`s,
+   * so the moment a deliverable wrapped to a second line every quantity below
+   * it slid up by a row and started describing the wrong activity. A column
+   * that silently mispairs its values is worse than no column.
+   *
+   * Each quantity is now printed against the activity it belongs to, on the
+   * same line, where it cannot drift. The manager and admin sheets still carry
+   * it as a column and their CSV export still writes both fields; nothing about
+   * the stored row changed. */
   "Deliverable",
-  "Deliverable Quantity",
   "Working Hours",
   "Remarks",
   /* Beside the record it describes, and before the buttons. The reader reaches
@@ -1263,9 +1273,13 @@ export default function WorkLogHistoryPage() {
               const group = visibleGroups[0]!;
               return (
                 <section className="flex flex-col gap-3">
-                  <h3 className="text-sm font-bold tracking-tight text-primary-text">
+                  {/* `h2`, not `h3`: the shell's top bar owns the page's `h1`,
+                      so this is the first heading under it. Skipping a level
+                      makes a screen reader announce a subsection of a section
+                      that was never there. */}
+                  <h2 className="text-sm font-bold tracking-tight text-primary-text">
                     {group.label}
-                  </h3>
+                  </h2>
                   <PeriodSummary
                     instructorId={instructorId}
                     level={view === "month" ? "MONTH" : "WEEK"}
@@ -1406,7 +1420,7 @@ export default function WorkLogHistoryPage() {
                           ) : null}
                         </td>
                         <td
-                          colSpan={4}
+                          colSpan={3}
                           className={`border-r border-line last:border-r-0 border-b border-line-subtle px-3 py-2 align-top leading-snug ${future ? "text-subtle" : "font-medium text-warning-text"}`}
                         >
                           {future ? "Not yet reached" : "No worklog submitted"}
@@ -1456,26 +1470,56 @@ export default function WorkLogHistoryPage() {
                               Insight column at the end of the row, which is
                               where a reading belongs — this column is the data.
 
-                              Numbered, one activity per line. The number is not
-                              a category — it is a POSITION, and it is there so
-                              the Quantity column beside this one can be read
-                              across: line two here is line two there. A day
-                              written as one paragraph still prints as one line
-                              and gets no number, because there is nothing to
-                              line it up with. */}
+                              One activity per line, marked with a bullet. The
+                              marker used to be a NUMBER, carrying the position
+                              so the Quantity column beside this one could be
+                              read across — line two here is line two there.
+                              That only worked while every line fitted on one
+                              line; a deliverable that wrapped pushed its
+                              quantity out of step with it and the numbers
+                              stopped agreeing with anything.
+
+                              So the quantity is printed here instead, against
+                              the activity it describes. It cannot drift, and
+                              the position it needed a number for is no longer
+                              load-bearing. */}
                           <div className="space-y-1">
-                            {group.days.map((d) => (
-                              <div key={d.id} className="space-y-0.5">
-                                {activityLines(d.deliverable).map((line, i, all) => (
-                                  <p key={i} className="flex gap-2 whitespace-pre-wrap">
-                                    {all.length > 1 ? (
-                                      <span className="tabular shrink-0 text-subtle">{i + 1}.</span>
-                                    ) : null}
-                                    <span>{line}</span>
-                                  </p>
-                                ))}
-                              </div>
-                            ))}
+                            {group.days.map((d) => {
+                              const lines = activityLines(d.deliverable);
+                              const parts = quantityParts(d.deliverableQuantity);
+                              /* A legacy box can hold more entries than the text
+                                 has lines — "2 classes taken, 1 doubt session"
+                                 against one paragraph. Those are printed after
+                                 the list rather than dropped: this column is the
+                                 record, and a record that quietly loses what
+                                 somebody typed is not one. */
+                              const extra = parts.slice(lines.length);
+                              return (
+                                <div key={d.id} className="space-y-0.5">
+                                  {lines.map((line, i) => (
+                                    <p key={i} className="flex gap-2">
+                                      <span aria-hidden className="shrink-0 text-subtle">
+                                        &bull;
+                                      </span>
+                                      <span className="min-w-0 whitespace-pre-wrap">
+                                        {line}
+                                        {parts[i] ? (
+                                          <span className="tabular whitespace-nowrap text-muted">
+                                            {" \u2014 "}
+                                            {parts[i]}
+                                          </span>
+                                        ) : null}
+                                      </span>
+                                    </p>
+                                  ))}
+                                  {extra.length > 0 ? (
+                                    <p className="tabular pl-4 text-xs text-muted">
+                                      Also recorded: {extra.join(", ")}
+                                    </p>
+                                  ) : null}
+                                </div>
+                              );
+                            })}
                           </div>
                           {/* ── Where the words came from ──────────────────
                               Nearly three days in four were reconstructed by
@@ -1495,38 +1539,6 @@ export default function WorkLogHistoryPage() {
                               Reconstructed from the previous system
                             </p>
                           ) : null}
-                        </td>
-                        <td className="border-r border-line last:border-r-0 tabular border-b border-line-subtle px-3 py-2 align-top leading-snug text-content">
-                          {/* ── The Quantity box, verbatim, always ──────────
-                              Never parsed for display. "gfddgh", "half day" and
-                              "2 classes + 1 doubt" print as themselves; the
-                              column shows what is in the box, and a box nobody
-                              filled shows a dash.
-
-                              It printed the taxonomy's reading before — "1
-                              Class" where somebody wrote "2 classes taken" — a
-                              row that restates your work in its own vocabulary
-                              and so cannot be checked against it.
-
-                              Down the page rather than across it, one entry per
-                              line, so it reads beside the activity it belongs
-                              to. "1, 2, 1" on a single line is the two-box
-                              pairing printed back: the reader has to count along
-                              both columns to see which number is whose. */}
-                          <div className="space-y-1">
-                            {group.days.map((d) => {
-                              const parts = quantityParts(d.deliverableQuantity);
-                              return (
-                                <div key={d.id} className="space-y-0.5">
-                                  {parts.length === 0 ? (
-                                    <p className="text-subtle">—</p>
-                                  ) : (
-                                    parts.map((q, i) => <p key={i}>{q}</p>)
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
                         </td>
                         <td className="border-r border-line last:border-r-0 tabular border-b border-line-subtle px-3 py-2 align-top leading-snug font-medium text-content">
                           {/* Formatted once from the stored decimal, so every
@@ -1668,11 +1680,11 @@ export default function WorkLogHistoryPage() {
                     <td className="border-r border-line last:border-r-0 sticky bottom-0 z-10 border-t-2 border-line bg-sunken px-4 py-3.5 text-content">
                       Week total
                     </td>
-                    {/* Skips Deliverable and Quantity to land the total under
-                        Working Hours, then Remarks. This row is Weekly's alone,
-                        and Weekly has no Actions column — so the trailing
-                        spacer is one cell, not two. */}
-                    <td colSpan={2} className="border-r border-line last:border-r-0 sticky bottom-0 z-10 border-t-2 border-line bg-sunken" />
+                    {/* Skips Deliverable to land the total under Working Hours,
+                        then Remarks. This row is Weekly's alone, and Weekly has
+                        no Actions column — so the trailing spacer is one cell,
+                        not two. */}
+                    <td className="border-r border-line last:border-r-0 sticky bottom-0 z-10 border-t-2 border-line bg-sunken" />
                     <td className="border-r border-line last:border-r-0 tabular sticky bottom-0 z-10 border-t-2 border-line bg-sunken px-4 py-3.5 text-content">
                       {workingHoursCell(groups.reduce((n, g) => n + g.totalMinutes, 0))}
                     </td>

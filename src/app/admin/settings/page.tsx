@@ -183,7 +183,7 @@ export default function AdminSettingsPage() {
     <div className="space-y-8">
       <PageHeader
         title="Settings"
-        description="University configuration. Changes here affect every capacity and compliance figure for that tenant."
+        description="Configuration for one university. It moves every capacity figure."
         actions={
           <Field label="University" className="w-full sm:w-auto">
             <Select

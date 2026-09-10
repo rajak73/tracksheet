@@ -22,6 +22,7 @@ import { PageHeadingSlot, type PageHeading } from "@/app/_components/page-headin
 import { IconButton } from "@/app/_components/ui";
 import { ConfirmDialog, ToastProvider } from "@/app/_components/interactive";
 import { NotificationBell } from "@/app/_components/NotificationBell";
+import { useUniversityZone } from "@/app/_lib/zone";
 import {
   AccountDialog,
   Avatar,
@@ -33,7 +34,6 @@ import {
   IconClose,
   IconLock,
   IconMenu,
-  IconInsight,
   IconSearch,
   IconSettings,
   IconSignOut,
@@ -77,10 +77,18 @@ const TITLE_BY_PATH: Array<[string, string]> = [
 export function AppShell({
   role,
   userName,
+  universityName = null,
   children,
 }: {
   role: Role;
   userName: string;
+  /**
+   * The university this session belongs to, or null for a global admin.
+   *
+   * Handed down from the layout, which already reads the row for its timezone.
+   * The sidebar states it beside the zone — see `SidebarFooter`.
+   */
+  universityName?: string | null;
   children: ReactNode;
 }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -139,9 +147,9 @@ export function AppShell({
             `sidebar-*` tokens; globals.css records why they moved. */}
         <aside className="fixed inset-y-0 left-0 z-50 hidden w-[var(--ref-sidebar-w)] border-r border-ref-line bg-ref-sidebar lg:flex lg:flex-col">
           <SidebarContent
-            role={role}
             nav={nav}
             pathname={pathname}
+            universityName={universityName}
           />
         </aside>
 
@@ -155,9 +163,9 @@ export function AppShell({
             />
             <aside className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-sidebar-bg">
               <SidebarContent
-                role={role}
                 nav={nav}
                 pathname={pathname}
+                universityName={universityName}
                 onClose={() => setDrawerOpen(false)}
               />
             </aside>
@@ -238,7 +246,7 @@ export function AppShell({
               <div className="min-w-0 flex-1">
                 {shown ? (
                   <>
-                    <h1 className="truncate text-[1.72rem] font-extrabold leading-tight tracking-tight text-ref-ink">
+                    <h1 className="truncate text-[1.5rem] font-extrabold leading-tight tracking-tight text-ref-ink 2xl:text-[1.72rem]">
                       {shown.title}
                     </h1>
                     {shown.description ? (
@@ -251,8 +259,19 @@ export function AppShell({
               </div>
 
               <div className="flex shrink-0 items-center gap-4">
+                {/* ── Decoration, and the first thing to go when space is short
+                    This field is inert: the render carries it and this product
+                    has no global search behind it, so it renders as a read-only
+                    control rather than as a box that looks like it searches.
+
+                    It also costs 256px of a bar whose left half has to hold the
+                    page's name AND the sentence under it. Below the render's
+                    own width that sentence was being cut off — on nine screens
+                    at 1280 — to keep a control that does nothing. So it is
+                    shown from `2xl` up, where the render's width exists, and
+                    the words get the room everywhere else. */}
                 <div
-                  className="flex h-11 w-[16rem] items-center gap-2.5 rounded-full bg-ref-page px-4 text-ref-ink-3"
+                  className="hidden h-11 w-[16rem] items-center gap-2.5 rounded-full bg-ref-page px-4 text-ref-ink-3 2xl:flex"
                   aria-hidden
                 >
                   <IconSearch size={20} />
@@ -426,29 +445,23 @@ function BrandMark() {
 }
 
 /**
- * The rail's footer copy, per role.
+ * The rail: brand, navigation, and which university this session reads.
  *
- * The reference gives the instructor an insight line and the manager/admin a
- * community line. Static, and deliberately so — it is a statement of intent,
- * not a figure that could go stale.
+ * Shared by the desktop sidebar and the mobile drawer, so the two cannot drift
+ * into different navigation.
  */
-const FOOTER_BY_ROLE: Record<Role, { title: string; caption: string }> = {
-  INSTRUCTOR: { title: "AI insights\nfor greater impact", caption: "Track. Reflect. Grow." },
-  MANAGER: { title: "A more engaged\nteaching community", caption: "Track. Support. Grow." },
-  ADMIN: { title: "AI insights\nfor greater impact", caption: "Track. Reflect. Grow." },
-};
-
 function SidebarContent({
-  role,
   nav,
   pathname,
+  universityName,
   onClose,
 }: {
-  role: Role;
+  universityName: string | null;
   nav: NavItem[];
   pathname: string;
   onClose?: () => void;
 }) {
+  const timeZone = useUniversityZone();
   return (
     <>
       {/* The wordmark row is the same height as the page header beside it, so
@@ -532,28 +545,30 @@ function SidebarContent({
         })}
       </nav>
 
-      {/* ── The rail's footer card ──────────────────────────────────────
-          Static supporting copy, exactly as the reference carries it: a soft
-          blue panel, a sparkle in a white bubble, two bold lines and a muted
-          caption. It states what the product is for; it is not a control and
-          nothing is wired behind it. */}
+      {/* ── Which university, and in whose clock ────────────────────────
+          This was a promo panel — "A more engaged teaching community", a
+          sparkle in a bubble, two bold lines and a slogan. It is what the
+          reference carries, and on a reference that makes sense: a mockup is
+          itself a pitch. Nobody who opens this product every morning needs to
+          be sold it, and the panel was not a control — nothing was wired
+          behind it.
+
+          What replaced it is the one fact the chrome never stated. EVERY date
+          in this product — a day's boundary, a week's start, what "today"
+          means — is judged in the university's zone, not the reader's. A
+          manager reading Monday from another country had nothing on screen
+          telling them why it did not match their own clock. Now the rail says
+          so, quietly, on every page.
+
+          An admin belongs to no university and gets the honest version of the
+          same sentence rather than a blank space. */}
       <div className="shrink-0 px-4 pb-6">
-        <div className="flex items-start gap-3 rounded-ref-panel bg-ref-primary-soft/70 px-4 py-4">
-          <span
-            aria-hidden
-            className="grid size-9 shrink-0 place-items-center rounded-full bg-white text-ref-primary shadow-ref-sm"
-          >
-            <IconInsight size={16} />
-          </span>
-          <span className="min-w-0">
-            <span className="block whitespace-pre-line text-[0.9rem] font-bold leading-snug text-ref-ink">
-              {FOOTER_BY_ROLE[role].title}
-            </span>
-            <span className="mt-1 block text-[0.75rem] text-ref-ink-3">
-              {FOOTER_BY_ROLE[role].caption}
-            </span>
-          </span>
-        </div>
+        <p className="text-[0.82rem] font-semibold leading-snug text-ref-ink-2">
+          {universityName ?? "All universities"}
+        </p>
+        <p className="mt-0.5 text-[0.75rem] leading-snug text-ref-ink-3">
+          {timeZone ? `${timeZone} \u00b7 all dates` : "Dates follow each university"}
+        </p>
       </div>
 
       {/* The bell and the profile used to sit down here. They moved to the top

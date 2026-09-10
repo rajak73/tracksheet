@@ -21,13 +21,17 @@ export default async function MANAGERLayout({ children }: { children: React.Reac
   const university = principal.universityId
     ? await prisma.university.findUnique({
         where: { id: principal.universityId },
-        select: { timezone: true },
+        select: { name: true, timezone: true },
       })
     : null;
 
   return (
     <TimeZoneProvider timeZone={university?.timezone ?? null}>
-    <AppShell role="MANAGER" userName={principal.name}>
+    <AppShell
+      role="MANAGER"
+      userName={principal.name}
+      universityName={university?.name ?? null}
+    >
       {children}
     </AppShell>
     </TimeZoneProvider>

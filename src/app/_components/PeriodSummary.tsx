@@ -336,7 +336,7 @@ export function PeriodMetrics({
       : null;
 
   return (
-    <div className="grid gap-5 lg:grid-cols-2">
+    <div className="grid gap-4 lg:grid-cols-2">
       {/* ── Total Working Hours ──────────────────────────────────────────
           The reference gives these two cards a soft wave rising from the
           right — decoration only, drawn behind the figures at very low
@@ -352,7 +352,7 @@ export function PeriodMetrics({
           </span>
           <div className="min-w-0">
             <p className="text-[0.95rem] font-medium text-ref-ink-2">Total Working Hours</p>
-            <p className="tabular mt-0.5 text-[1.9rem] font-extrabold leading-tight tracking-tight text-ref-ink">
+            <p className="tabular mt-0.5 text-[1.6rem] font-extrabold leading-tight tracking-tight text-ref-ink 2xl:text-[1.9rem]">
               {formatInsightDuration(recordedMinutes) || "0 hr"}
             </p>
             {caption ? <p className="text-[0.83rem] text-ref-ink-3">{caption}</p> : null}
@@ -373,7 +373,7 @@ export function PeriodMetrics({
             <p className="text-[0.95rem] font-medium text-ref-ink-2">
               {coverageMetricLabel(coverage)}
             </p>
-            <p className="tabular mt-0.5 text-[1.9rem] font-extrabold leading-tight tracking-tight text-ref-ink">
+            <p className="tabular mt-0.5 text-[1.6rem] font-extrabold leading-tight tracking-tight text-ref-ink 2xl:text-[1.9rem]">
               {coverageLabel(coverage, daysLogged)}
             </p>
             <p className="text-[0.83rem] text-ref-ink-3">
@@ -709,7 +709,7 @@ export function PeriodSummary({
           a second "Weekly Summary" inside the first. `chrome` is off by
           default for exactly that reason: adding chrome must be opted into by
           the one caller that has none. */}
-      <div className={chrome ? "grid gap-5 xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]" : "contents"}>
+      <div className={chrome ? "grid gap-4 xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]" : "contents"}>
       <div
         className={
           chrome

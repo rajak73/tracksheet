@@ -94,7 +94,7 @@ export function InstructorDayDetail({
   const filed = day.days.length > 0;
 
   return (
-    <div className="mt-5 flex flex-col gap-5">
+    <div className="mt-4 flex flex-col gap-4">
       {/* ── The day's figures ────────────────────────────────────────────
           Hours and deliverables come straight off the day's own rows — the
           same numbers the table below totals. Coverage is the deterministic
@@ -128,7 +128,7 @@ export function InstructorDayDetail({
         />
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
         {/* ── What was written ──────────────────────────────────────────── */}
         <Card>
           <CardHeader

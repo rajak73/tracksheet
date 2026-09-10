@@ -88,6 +88,18 @@ export function StatTile({
    * ~37px figure rather than the 52px/26px pair the denser stat rows use.
    * Added as an opt-in rather than by moving the defaults, so no other screen
    * shifts by a pixel.
+   *
+   * ── Why `lg` is a RANGE and not one size ────────────────────────────────
+   * Those numbers were measured off a render that is 1672px wide, where each
+   * of the four cards gets about 320px. On a 1440px laptop each card gets 265,
+   * and a 76px chip beside a 37px figure leaves so little room that "Complete
+   * Worklogs" and "Total Team Hours" both truncate to an ellipsis — the card
+   * stops saying what its number is of, which is the one thing it is for.
+   *
+   * So the render's own sizes apply from `2xl` up, where there is the width
+   * they were drawn for, and a smaller step carries everything below it. The
+   * reference viewport is above that breakpoint, so parity at the measured
+   * width is unaffected.
    */
   size?: "md" | "lg";
   /** A short figure at the top right — "93%", "↑ 12%". */
@@ -111,7 +123,9 @@ export function StatTile({
     <div
       className={cx(
         "flex items-center rounded-ref-card border border-ref-line bg-ref-surface shadow-ref",
-        size === "lg" ? "gap-[1.375rem] px-[1.3rem] py-[1.05rem]" : "gap-4 px-5 py-5",
+        size === "lg"
+          ? "gap-4 px-4 py-4 2xl:gap-[1.375rem] 2xl:px-[1.3rem] 2xl:py-[1.05rem]"
+          : "gap-4 px-5 py-5",
       )}
     >
       {icon ? (
@@ -119,7 +133,7 @@ export function StatTile({
           aria-hidden
           className={cx(
             "grid shrink-0 place-items-center rounded-full",
-            size === "lg" ? "size-[4.75rem]" : "size-[3.25rem]",
+            size === "lg" ? "size-14 2xl:size-[4.75rem]" : "size-[3.25rem]",
             CHIP[chip],
           )}
         >
@@ -130,9 +144,18 @@ export function StatTile({
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-start justify-between gap-2">
           <p
+            /* Wraps below the render's own width, truncates at it.
+             *
+             * A metric's label is what its number is OF. "Complete Worklogs"
+             * cut to "Complete Wor…" leaves a figure that means nothing, and at
+             * 1280 a quarter-width card cannot hold that label on one line at
+             * any type size worth reading. Two lines costs a few pixels of card
+             * height; an ellipsis costs the card its meaning. */
             className={cx(
-              "truncate font-medium text-ref-ink-2",
-              size === "lg" ? "text-[0.98rem]" : "text-[0.92rem]",
+              "font-medium text-ref-ink-2 2xl:truncate",
+              size === "lg"
+                ? "text-[0.82rem] xl:text-[0.88rem] 2xl:text-[0.98rem]"
+                : "text-[0.86rem] xl:text-[0.92rem]",
             )}
           >
             {label}
@@ -158,7 +181,7 @@ export function StatTile({
         <p
           className={cx(
             "tabular mt-0.5 font-extrabold tracking-tight",
-            size === "lg" ? "text-[2.3rem] leading-none" : "leading-tight",
+            size === "lg" ? "text-[1.75rem] leading-none 2xl:text-[2.3rem]" : "leading-tight",
             size === "lg" ? "" : emphasis ? "text-[1.85rem]" : "text-[1.6rem]",
             value === null ? "text-ref-ink-3" : tone === "neutral" ? "text-ref-ink" : TONE_TEXT[tone],
           )}

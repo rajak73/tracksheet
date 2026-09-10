@@ -37,6 +37,7 @@ import {
   CardBody,
   CardHeader,
   EmptyState,
+  ErrorState,
   Field,
   PageHeader,
   Section,
@@ -342,7 +343,7 @@ export default function ImportPage() {
     <div className="space-y-5">
       <PageHeader
         title="Import data"
-        description="Onboard an existing organisation from a CSV or PDF: universities, managers and the instructors who report to them."
+        description="Onboard an existing organisation from a CSV or PDF."
         actions={job ? <Button variant="secondary" onClick={reset}>Start over</Button> : undefined}
       />
 
@@ -765,12 +766,39 @@ export default function ImportPage() {
  */
 function ImportHistory() {
   const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  /* ── A failed read is not an empty list ────────────────────────────────
+   * This used to `.catch(() => setJobs([]))`, and an empty list renders "No
+   * imports yet" — so a request that never arrived told an administrator, as
+   * a fact about their data, that nothing had ever been imported. They may
+   * have five hundred.
+   *
+   * The two are now separate states, because they are separate facts. It is
+   * the same distinction the metric tiles draw between a measured zero and
+   * nothing to measure. */
+  const load = useCallback(() => {
+    /* Both states are settled in the promise's own callbacks rather than up
+       here, so nothing is set synchronously while an effect is running. */
+    void apiGet<{ jobs: Job[] }>("/api/admin/imports?limit=15", "Could not load import history.")
+      .then((r) => {
+        setJobs(r.jobs);
+        setFailed(false);
+      })
+      .catch(() => setFailed(true));
+  }, []);
 
   useEffect(() => {
-    void apiGet<{ jobs: Job[] }>("/api/admin/imports?limit=15", "Could not load import history.")
-      .then((r) => setJobs(r.jobs))
-      .catch(() => setJobs([]));
-  }, []);
+    load();
+  }, [load]);
+
+  if (failed) {
+    return (
+      <Section title="Import history" description="The last 15 imports across the platform.">
+        <ErrorState message="Could not load the import history." onRetry={load} />
+      </Section>
+    );
+  }
 
   if (!jobs) return null;
 
