@@ -13,6 +13,9 @@
  * the first request.
  */
 
+/** Anything shaped like `process.env` (tests pass a plain object). */
+type EnvSource = Record<string, string | undefined>;
+
 type NumberRule = { default: number; min: number; max?: number; integer?: boolean };
 
 export class EnvError extends Error {
@@ -22,7 +25,7 @@ export class EnvError extends Error {
   }
 }
 
-export function readNumber(name: string, rule: NumberRule, env: NodeJS.ProcessEnv = process.env): number {
+export function readNumber(name: string, rule: NumberRule, env: EnvSource = process.env): number {
   const raw = env[name];
   if (raw === undefined || raw.trim() === "") return rule.default;
   const value = Number(raw.trim());
@@ -64,7 +67,7 @@ export const NUMERIC_ENV = {
 export type NumericEnvName = keyof typeof NUMERIC_ENV;
 
 /** Reads one of the known numeric settings, validated against its rule. */
-export function envNumber(name: NumericEnvName, env: NodeJS.ProcessEnv = process.env): number {
+export function envNumber(name: NumericEnvName, env: EnvSource = process.env): number {
   return readNumber(name, NUMERIC_ENV[name], env);
 }
 
@@ -72,7 +75,7 @@ export function envNumber(name: NumericEnvName, env: NodeJS.ProcessEnv = process
  * Validates every known numeric setting at once and throws one error listing
  * all of the bad ones, so a deployment can fix them in a single pass.
  */
-export function assertNumericEnv(env: NodeJS.ProcessEnv = process.env): void {
+export function assertNumericEnv(env: EnvSource = process.env): void {
   const problems: string[] = [];
   for (const name of Object.keys(NUMERIC_ENV) as NumericEnvName[]) {
     try {
