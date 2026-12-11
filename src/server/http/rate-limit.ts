@@ -19,6 +19,7 @@
  * distributed attacker spread across addresses. Whichever limit trips first
  * wins.
  */
+import { envNumber } from "@/server/env";
 
 type Window = {
   count: number;
@@ -139,7 +140,7 @@ export const AUTH_LIMITS = {
    * the users while barely inconveniencing an attacker, who can change address.
    */
   perIp: {
-    limit: Number(process.env.RATE_LIMIT_LOGIN_IP ?? 200),
+    limit: envNumber("RATE_LIMIT_LOGIN_IP"),
     windowMs: 5 * 60_000,
   },
   /**
@@ -149,18 +150,46 @@ export const AUTH_LIMITS = {
    * enough to be useless — and eight is more than any real person needs.
    */
   perEmail: {
-    limit: Number(process.env.RATE_LIMIT_LOGIN_EMAIL ?? 8),
+    limit: envNumber("RATE_LIMIT_LOGIN_EMAIL"),
     windowMs: 5 * 60_000,
   },
 } as const;
 
 /**
- * Best-effort client address. `x-forwarded-for` is only trustworthy behind a
- * proxy that sets it; treated as a bucketing hint, never as identity, and never
- * used for authorization.
+ * Best-effort client address, for rate-limit bucketing only — never identity,
+ * never authorization.
+ *
+ * ── Why not the leftmost `x-forwarded-for` entry ──────────────────────────
+ * Each proxy APPENDS the address it received the connection from, so the
+ * leftmost entries are whatever the client chose to send. Keying the per-IP
+ * login limit on the leftmost value let an attacker rotate a fake header on
+ * every request and never trip the limit. The trustworthy entry is the one
+ * added by the outermost proxy WE run behind: counting `TRUSTED_PROXY_HOPS`
+ * entries from the right.
+ *
+ * `TRUSTED_PROXY_HOPS` (default 1) is the number of proxies in front of the
+ * app that append to the header — one for a single load balancer such as
+ * Render's or Northflank's. Set it to 0 when nothing in front of the app sets
+ * the header; the forwarded headers are then ignored entirely, because a
+ * client could have written them.
  */
-export function clientIp(headers: Headers): string {
+export function clientIp(headers: Headers, hops: number = trustedProxyHops()): string {
+  if (hops <= 0) return "unknown";
   const forwarded = headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
-  return headers.get("x-real-ip") ?? "unknown";
+  if (forwarded) {
+    const chain = forwarded
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    if (chain.length > 0) {
+      // Fewer entries than trusted hops means the header came from closer
+      // than the outermost proxy; the leftmost entry is the best available.
+      return chain[Math.max(0, chain.length - hops)];
+    }
+  }
+  return headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+function trustedProxyHops(): number {
+  return envNumber("TRUSTED_PROXY_HOPS");
 }
