@@ -4,9 +4,11 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "generate": "prisma generate",
+    "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint",
+    "typecheck": "prisma generate && next typegen && tsc --noEmit",
     "db:up": "docker compose up -d db db-test",
     "db:down": "docker compose down",
     "db:migrate": "prisma migrate dev",
@@ -18,9 +20,6 @@
     "test:watch": "vitest",
     "db:perf-seed": "docker exec -i tracksheet-db psql -U tracksheet -d tracksheet_perf < prisma/perf-seed.sql",
     "db:drift": "docker exec tracksheet-db-test psql -U tracksheet -d tracksheet_test -c \"CREATE DATABASE tracksheet_shadow\" >/dev/null 2>&1; prisma migrate diff --from-migrations prisma/migrations --to-schema prisma/schema.prisma --exit-code",
-    "ai:sample": "tsx scripts/ai-sample.ts",
-    "worklog:sample": "tsx scripts/worklog-sample.ts",
-    "demo:roster": "tsx scripts/demo-roster.ts",
     "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true",
     "test:gate": "vitest run tests/phase1-tenant-isolation.test.ts tests/phase9-security-audit.test.ts tests/roster-write-boundary.test.ts tests/no-gemini-in-arithmetic.test.ts tests/no-category-in-prompts.test.ts tests/no-category-in-responses.test.ts tests/worklog-views.test.ts tests/design-tokens.test.ts tests/worklog-day-uniqueness.test.ts tests/bulk-range-limits.test.ts tests/ai-kill-switch.test.ts tests/roster-api-contract.test.ts tests/multi-university-roster.test.ts",
     "check:models": "tsx scripts/check-models.ts"
