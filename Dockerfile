@@ -16,10 +16,11 @@
 # limiter is not.
 #
 # ── Why no `output: "standalone"` ─────────────────────────────────────────
-# It would make a much smaller image. `next.config.ts` is a deliberate, permanent
-# local-only change in this repo (it carries a LAN origin for the client's
-# walkthroughs) and is not committed, so nothing here may depend on editing it.
-# The runtime stage therefore ships `node_modules` with dev dependencies pruned.
+# It would make a much smaller image, but it changes how the app is started
+# (`node server.js` instead of `next start`) and which files the runtime needs,
+# so it has not been switched on. `next.config.ts` IS committed; it carries only
+# dev-only `allowedDevOrigins`. The runtime stage therefore ships `node_modules`
+# with dev dependencies pruned.
 
 # ── Build ─────────────────────────────────────────────────────────────────
 FROM node:24.11.1-slim AS build

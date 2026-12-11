@@ -38,7 +38,10 @@
 #
 #   CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN   Workers AI, the default provider
 #   GEMINI_API_KEY                                only if SUMMARY_PROVIDER=gemini
-#   SESSION_SECRET, DATABASE_URL                  the usual two
+#   DATABASE_URL                                  from the database below
+#
+# (There is no SESSION_SECRET: sessions are random tokens stored hashed in the
+# database, so no signing key exists.)
 #
 # Rotating the Cloudflare token is a MANUAL operator action. Nothing in this
 # repository or in any deploy step rotates it. See DEPLOYMENT.md.
