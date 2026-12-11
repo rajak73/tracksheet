@@ -5,7 +5,8 @@ import { assertCanManageInstructor, assertCanReadInstructorWork } from "@/server
 import { withAuth } from "@/server/http/route";
 import { ApiError } from "@/server/http/errors";
 import { assertValidDate } from "@/server/time/schedule-windows";
-import { toDateOnly } from "@/server/time/workday";
+import { toDateOnly, workDateFor } from "@/server/time/workday";
+import { recomputeDay } from "@/server/analytics/rollup";
 import { logAudit } from "@/server/audit/logger";
 
 const LeaveInput = z.object({
@@ -116,33 +117,45 @@ export const POST = withAuth<{ id: string }>(
     // blocked too: it would otherwise become a double deduction the moment a
     // manager approves it. Standard interval test — existing.start <= new.end
     // AND existing.end >= new.start.
-    const clash = await prisma.leaveRequest.findFirst({
-      where: {
-        instructorId: instructor.id,
-        status: { in: ["PENDING", "APPROVED"] },
-        startDate: { lte: endDate },
-        endDate: { gte: startDate },
-      },
-      select: { id: true, startDate: true, endDate: true, status: true },
-    });
-    if (clash) {
-      const d = (x: Date) => x.toISOString().slice(0, 10);
-      throw new ApiError(
-        409,
-        "OVERLAPPING_LEAVE",
-        `This overlaps ${clash.status.toLowerCase()} leave already recorded from ${d(clash.startDate)} to ${d(clash.endDate)}.`,
-      );
-    }
+    //
+    // The check and the insert run in ONE transaction under a transaction-
+    // scoped advisory lock keyed on the instructor. Without it, two concurrent
+    // requests could both pass the check and both insert (there is no database
+    // exclusion constraint on date ranges). The lock releases with the
+    // transaction, so a crash cannot leave it held.
+    const status = isSelfScoped ? "PENDING" : (input.status ?? "PENDING");
+    const leave = await prisma.$transaction(async (tx) => {
+      const lockKey = `leave:${instructor.id}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
 
-    const leave = await prisma.leaveRequest.create({
-      data: {
-        instructorId: instructor.id,
-        universityId: instructor.universityId,
-        startDate,
-        endDate,
-        status: isSelfScoped ? "PENDING" : (input.status ?? "PENDING"),
-        reason: input.reason,
-      },
+      const clash = await tx.leaveRequest.findFirst({
+        where: {
+          instructorId: instructor.id,
+          status: { in: ["PENDING", "APPROVED"] },
+          startDate: { lte: endDate },
+          endDate: { gte: startDate },
+        },
+        select: { id: true, startDate: true, endDate: true, status: true },
+      });
+      if (clash) {
+        const d = (x: Date) => x.toISOString().slice(0, 10);
+        throw new ApiError(
+          409,
+          "OVERLAPPING_LEAVE",
+          `This overlaps ${clash.status.toLowerCase()} leave already recorded from ${d(clash.startDate)} to ${d(clash.endDate)}.`,
+        );
+      }
+
+      return tx.leaveRequest.create({
+        data: {
+          instructorId: instructor.id,
+          universityId: instructor.universityId,
+          startDate,
+          endDate,
+          status,
+          reason: input.reason,
+        },
+      });
     });
 
     await logAudit(principal, scope, {
@@ -152,6 +165,19 @@ export const POST = withAuth<{ id: string }>(
       universityId: instructor.universityId,
       metadata: { instructorId: instructor.id, status: leave.status },
     });
+
+    /* Leave born APPROVED removes those days from capacity immediately, the
+     * same as approving a pending request does (see the PATCH in
+     * `[leaveId]/route.ts`). The scheduler only recomputes a short trailing
+     * window, so without this the stored metrics for older days would stay
+     * wrong. PENDING and REJECTED leave change nothing. */
+    if (leave.status === "APPROVED") {
+      await recomputeDay(
+        instructor.universityId,
+        workDateFor(leave.startDate, "UTC"),
+        workDateFor(leave.endDate, "UTC"),
+      );
+    }
 
     return NextResponse.json({ leave }, { status: 201 });
   },
