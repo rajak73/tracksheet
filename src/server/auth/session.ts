@@ -2,9 +2,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { prisma } from "@/server/db";
 import type { Role } from "@/generated/prisma/client";
+import { envNumber } from "@/server/env";
 
 export const SESSION_COOKIE = process.env.SESSION_COOKIE_NAME ?? "tracksheet_session";
-const TTL_HOURS = Number(process.env.SESSION_TTL_HOURS ?? 12);
+const TTL_HOURS = envNumber("SESSION_TTL_HOURS");
 
 /** The authenticated principal. Every field here is read from the database on
  *  each request — nothing in it originates from the client. */

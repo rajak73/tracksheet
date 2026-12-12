@@ -5,6 +5,7 @@ import { getPrincipal, type Principal } from "@/server/auth/session";
 import { scopeFor, type TenantScope } from "@/server/auth/scope";
 import { ApiError } from "@/server/http/errors";
 import type { Role } from "@/generated/prisma/client";
+import { envNumber } from "@/server/env";
 
 export type AuthedContext<P = unknown> = {
   principal: Principal;
@@ -26,6 +27,13 @@ function isUniqueConstraintViolation(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: string }).code === "P2002";
 }
 
+/** P2003: a foreign key pointed at a row that does not exist. That is a bad
+ *  reference in the request (or a row deleted underneath it), not a server
+ *  failure — answer 400 rather than 500. */
+function isForeignKeyViolation(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { code?: string }).code === "P2003";
+}
+
 function toResponse(err: unknown): Response {
   if (err instanceof ApiError) {
     return jsonError(err.status, err.code, err.message, err.details);
@@ -38,6 +46,9 @@ function toResponse(err: unknown): Response {
     // conflict with existing state, not a server failure — the caller can act
     // on a 409 (e.g. "already recorded today"), but not on a 500.
     return jsonError(409, "CONFLICT", "This already exists.");
+  }
+  if (isForeignKeyViolation(err)) {
+    return jsonError(400, "INVALID_REFERENCE", "A referenced record does not exist.");
   }
   // Never leak internals to the client; the detail goes to the server log only.
   console.error("[unhandled route error]", err);
@@ -89,7 +100,7 @@ export function withAuth<P = unknown>(
  * Env-overridable so a slow environment can raise the bar rather than being
  * told about every request.
  */
-const SLOW_MS = Number(process.env.SLOW_REQUEST_MS ?? 2000);
+const SLOW_MS = envNumber("SLOW_REQUEST_MS");
 
 /**
  * Says out loud when a request was slow.

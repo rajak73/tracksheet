@@ -24,6 +24,7 @@
  * Shared by Stage A and Stage B deliberately. They are the same provider and
  * the same rate limit, so two separate limits would be a limit of their sum.
  */
+import { envNumber } from "@/server/env";
 
 /**
  * How many provider requests may be outstanding at once, per process.
@@ -34,7 +35,7 @@
  * background, nobody is waiting on it, and finishing a burst a minute later
  * costs nothing while a refused burst costs a reconciliation pass.
  */
-const LIMIT = Math.max(1, Number(process.env.AI_MAX_CONCURRENCY ?? 6));
+const LIMIT = envNumber("AI_MAX_CONCURRENCY");
 
 let active = 0;
 const waiting: Array<() => void> = [];

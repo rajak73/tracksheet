@@ -46,6 +46,7 @@ import { prisma } from "@/server/db";
 import { rollupAllUniversities } from "@/server/analytics/rollup";
 import { runNotificationSweep } from "@/server/notifications/service";
 import { workDateFor } from "@/server/time/workday";
+import { envNumber } from "@/server/env";
 
 /** Arbitrary but fixed: identifies THIS job among any future advisory locks. */
 const ADVISORY_LOCK_KEY = 4_120_260_811;
@@ -53,8 +54,8 @@ const ADVISORY_LOCK_KEY = 4_120_260_811;
 /** A RUNNING row older than this is assumed to be from a dead process. */
 const LEASE_TIMEOUT_MS = 30 * 60_000;
 
-const INTERVAL_MINUTES = Number(process.env.ROLLUP_INTERVAL_MINUTES ?? 60);
-const WINDOW_DAYS = Number(process.env.ROLLUP_WINDOW_DAYS ?? 3);
+const INTERVAL_MINUTES = envNumber("ROLLUP_INTERVAL_MINUTES");
+const WINDOW_DAYS = envNumber("ROLLUP_WINDOW_DAYS");
 
 export type RollupTrigger = "SCHEDULED" | "MANUAL" | "SEED";
 

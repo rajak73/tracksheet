@@ -13,9 +13,10 @@
  * PDF and needs a model that can read one, so the bulk importer stays on Gemini
  * rather than being broken by this swap.
  */
+import { envNumber } from "@/server/env";
 
 const DEFAULT_MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
-const TIMEOUT_MS = Number(process.env.WORKERS_AI_TIMEOUT_MS ?? 30_000);
+const TIMEOUT_MS = envNumber("WORKERS_AI_TIMEOUT_MS");
 
 export const workersAiModel = (): string => process.env.WORKERS_AI_MODEL ?? DEFAULT_MODEL;
 
