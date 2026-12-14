@@ -71,7 +71,9 @@ export const POST = withPublic(async (req) => {
 
   const { token, expiresAt } = await issueSession(user.id, {
     userAgent: req.headers.get("user-agent"),
-    ipAddress: req.headers.get("x-forwarded-for"),
+    // The same proxy-derived address the limiter uses — not the raw header,
+    // whose leftmost entries the client controls.
+    ipAddress: ip === "unknown" ? null : ip,
   });
   await setSessionCookie(token, expiresAt);
 

@@ -8,6 +8,13 @@
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
+
+  /* Fail fast on a mistyped numeric setting (e.g. SESSION_TTL_HOURS=12h).
+     Without this the bad value only surfaced as a 500 on the first request
+     that read it. */
+  const { assertNumericEnv } = await import("@/server/env");
+  assertNumericEnv();
+
   const { startMetricsScheduler } = await import("@/server/jobs/metrics-scheduler");
   startMetricsScheduler();
 

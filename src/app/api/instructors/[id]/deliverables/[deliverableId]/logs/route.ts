@@ -8,10 +8,15 @@ import { logAudit } from "@/server/audit/logger";
 import { assertValidDate } from "@/server/time/schedule-windows";
 import { toDateOnly } from "@/server/time/workday";
 
+/* Upper bounds keep absurd values out of reports and keep integers inside the
+ * Postgres int4 range (a larger value used to surface as a 500). One log covers
+ * one work day, so it cannot honestly exceed 24 hours. */
+const MAX_LOG_QUANTITY = 100_000;
+
 const LogInput = z.object({
   workDate: z.string(),
-  quantityCompleted: z.number().int().min(0),
-  hoursSpent: z.number().min(0),
+  quantityCompleted: z.number().int().min(0).max(MAX_LOG_QUANTITY),
+  hoursSpent: z.number().min(0).max(24),
   remarks: z.string().max(500).optional(),
 });
 

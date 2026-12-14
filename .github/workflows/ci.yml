@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Typecheck, lint, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tracksheet
+          POSTGRES_PASSWORD: tracksheet
+          POSTGRES_DB: tracksheet_test
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U tracksheet -d tracksheet_test"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+
+    env:
+      # Used by `prisma generate` (prisma.config.ts resolves it on load) and by
+      # the build; nothing here connects to it except the tests below.
+      DATABASE_URL: postgresql://tracksheet:tracksheet@localhost:5434/tracksheet_test?schema=public
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Node 24 matches the Dockerfile and render.yaml, and the npm that
+      # produced package-lock.json (npm 10 reports the lockfile out of sync).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.11.1"
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npx eslint --max-warnings=0
+
+      - name: Test database config
+        run: |
+          printf 'DATABASE_URL="%s"\n' "$DATABASE_URL" > .env.test
+
+      # The full suite boots one `next dev` server against the service DB.
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build

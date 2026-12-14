@@ -22,7 +22,7 @@
  * outage degrades the wording of an insight rather than stopping insight
  * generation altogether.
  */
-
+import { envNumber } from "@/server/env";
 
 const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 /**
@@ -108,7 +108,7 @@ export const MODEL_CHAIN: ChainEntry[] = process.env.GEMINI_MODEL
 
 /** Statuses that mean "this model is busy", not "this request is wrong". */
 const CAPACITY_STATUSES = new Set([429, 503]);
-const TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS ?? 8_000);
+const TIMEOUT_MS = envNumber("GEMINI_TIMEOUT_MS");
 
 /** Placeholder the model is asked to use; replaced with the real name locally. */
 export const SUBJECT_TOKEN = "{{SUBJECT}}";
@@ -204,9 +204,9 @@ export function geminiCallCount(): number {
  * a first hop that cannot answer — and it recovers on its own whenever the
  * quota actually resets, without anybody having to be right about when that is.
  */
-const DAILY_COOLDOWN_MS = Number(process.env.GEMINI_DAILY_COOLDOWN_MS ?? 3_600_000);
+const DAILY_COOLDOWN_MS = envNumber("GEMINI_DAILY_COOLDOWN_MS");
 /** A burst limit is over in seconds; this only stops a tight retry loop. */
-const BURST_COOLDOWN_MS = Number(process.env.GEMINI_BURST_COOLDOWN_MS ?? 60_000);
+const BURST_COOLDOWN_MS = envNumber("GEMINI_BURST_COOLDOWN_MS");
 
 /** Model → the moment it is worth asking again. */
 const unavailableUntil = new Map<string, number>();

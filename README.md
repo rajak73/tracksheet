@@ -33,7 +33,7 @@ instance** either way — that is a correctness requirement, not a cost choice.
 Two processes each run their own login rate limiter, so an attacker gets twice
 the attempt budget. See [DEPLOYMENT.md](DEPLOYMENT.md).
 
-Migrations and reference data run in the container entrypoint, before the
+Migrations run in the container entrypoint (`docker-entrypoint.sh`), before the
 server accepts a request, so the schema is never behind the code that expects
 it. A failure exits the container rather than serving against a database the
 code does not match.
@@ -47,8 +47,8 @@ what has not, and the open defects.
 Schedules, breaks, workload targets, deliverable progress logging and admin
 write endpoints **are** built — an earlier revision of this section listed them
 as missing and was out of date. Schedule specifically is built but only
-*partially* verified: slot creation has no overlap check and an invalid
-`courseId` returns a 500. See [VERIFICATION-REPORT.md](VERIFICATION-REPORT.md)
+*partially* verified: slot creation has no overlap check. (An invalid or
+cross-university `courseId` is now refused with a 400 `INVALID_COURSE`.) See [VERIFICATION-REPORT.md](VERIFICATION-REPORT.md)
 §6.
 
 The two entries below are the deliberate product decisions. They are **not** the
@@ -94,7 +94,9 @@ Every command in this section is for a local or test database. `db:seed` and
 brought up instead.
 
 ```bash
+cp .env.example .env # then edit; DATABASE_URL is required
 npm install
+npm run generate     # generates the Prisma client into src/generated (not committed)
 npm run db:up        # starts postgres (dev :5433, test :5434)
 npm run db:migrate   # applies migrations
 npm run db:seed      # LOCAL ONLY — wipes every table, then seeds 2 universities,
@@ -103,7 +105,33 @@ npm run dev
 ```
 
 The test database runs on tmpfs and is disposable; the dev database persists in
-a named volume.
+a named volume. The test suite reads `.env.test` (git-ignored) for its
+`DATABASE_URL`, for example
+`postgresql://tracksheet:tracksheet@localhost:5434/tracksheet_test?schema=public`.
+
+The Prisma client in `src/generated/prisma` is build output and is no longer
+committed: `npm run build` and `npm run typecheck` regenerate it, and the
+Dockerfile and `render.yaml` already ran `prisma generate` before building.
+Run `npm run generate` after pulling a schema change.
+
+### Environment variables
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `DATABASE_URL` | yes | — | PostgreSQL connection string |
+| `SESSION_COOKIE_NAME` | no | `tracksheet_session` | Session cookie name |
+| `SESSION_TTL_HOURS` | no | `12` | Session lifetime |
+| `TRUSTED_PROXY_HOPS` | no | `1` | Proxies in front of the app that append to `X-Forwarded-For`; the login limiter keys on the entry the outermost one added. `0` ignores forwarded headers |
+| `RATE_LIMIT_LOGIN_IP` / `RATE_LIMIT_LOGIN_EMAIL` | no | `200` / `8` | Login attempts per 5 minutes |
+| `SUMMARY_PROVIDER` | no | `workers-ai` | `workers-ai` or `gemini` |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | for Workers AI | — | Insight summariser |
+| `GEMINI_API_KEY` | for Gemini / PDF import | — | Gemini provider |
+| `DISABLE_AI_INSIGHTS`, `DISABLE_INSIGHT_RECONCILER`, `DISABLE_ROLLUP_SCHEDULER` | no | unset | Emergency stops (`1`) |
+
+Every numeric setting (the ones above plus the timeouts and scheduler cadences
+listed in `src/server/env.ts`) is validated when the server starts. A value that
+is not a number in range (`SESSION_TTL_HOURS=12h`, for example) stops the boot
+with a message naming the variable, instead of failing on the first request.
 
 ### Seeded accounts — development only
 
@@ -601,9 +629,10 @@ because the wrongness was invisible in the report rather than obvious:
 - **Data Analysis** — analysing data landed on *Experiment*, which is
   item-counted, so it demanded a count of experiments nobody ran.
 
-`npm run worklog:sample` puts the sentences behind each of these through the
-real model and **asserts** the result, exiting non-zero if any decision stops
-holding. It is a script rather than a suite test for the reason the AI
+A `worklog:sample` script used to put the sentences behind each of these
+through the real model and **assert** the result. The script file is not in this
+repository any more (the npm script pointing at it was removed), so this
+check currently has to be done by hand. It is a script rather than a suite test for the reason the AI
 narration is: it needs a real key, and a test that silently passes without one
 is worse than no test. It has already earned its keep — it caught "ran the lab
 evaluation for section B" drifting back to *Practical / Lab Session* when it
@@ -923,8 +952,8 @@ conditions exist, and the model only phrases them.
   rejected text itself is never logged, only which rule it broke.
 - The title stays deterministic so grouping and filtering do not fragment.
 
-Run `GEMINI_API_KEY=... npm run ai:sample` to print five real narrations with
-automatic checks for invented numbers and judgemental language.
+(An `ai:sample` script that printed real narrations with these checks used to
+exist; its file is no longer in the repository, so the npm script was removed.)
 
 ## Analytics engine
 
@@ -1030,22 +1059,12 @@ build`. `dotenv` and `tsx` are real dependencies rather than dev ones, because
 Node is pinned by `engines` (`>=20.9.0 <25`) and by `NODE_VERSION` in
 [render.yaml](render.yaml).
 
-**Migrate, then provision reference data.** A migrated database is not yet a
-working one. `ActivityType` is global reference data — the taxonomy every
-activity record points at — and without it `GET /api/activity-types` returns
-`[]` and logging any activity fails with `ACTIVITY_TYPE_NOT_FOUND`:
-
-```bash
-npx prisma migrate deploy
-npm run db:reference-data
-```
-
-`db:reference-data` upserts the 11 canonical activity types on their natural
-key. It **deletes nothing**, is **idempotent** (safe on every deploy, not just
-the first), preserves existing ids so historical activity keeps pointing at the
-same types, and leaves any type it does not define untouched. It is **not**
-`prisma db seed` — that command wipes fourteen tables and installs development
-credentials, and must never run against production.
+**Migrate.** `npx prisma migrate deploy` runs on every deploy (the container
+entrypoint and Render's `preDeployCommand` both do it). There is no
+reference-data step any more: the `ActivityType` taxonomy it provisioned was
+dropped in migration `20260904150000_drop_activity_taxonomy`, along with the
+`db:reference-data` script. `prisma db seed` must never run against production
+— it wipes fourteen tables and installs development credentials.
 
 **Then bootstrap one administrator.** A freshly migrated
 database has no accounts, and every provisioning route needs an authenticated
@@ -1073,12 +1092,16 @@ destroying a production database.
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Dev server on :3000 |
+| `npm run generate` | Generate the Prisma client into `src/generated/prisma` |
+| `npm run build` | Generate the Prisma client, then `next build` |
+| `npm run typecheck` | Generate the Prisma client and Next route types, then `tsc --noEmit` |
+| `npm run lint` | ESLint |
 | `npm test` | Full gate: isolation, config, activities, analytics, insights |
+| `npm run test:gate` | The fast subset the pre-commit hook and CI run |
 | `npm run db:up` / `db:down` | Start / stop Postgres |
 | `npm run db:migrate` | Create and apply a migration |
 | `npm run db:seed` | Reseed — **local/test only, wipes every table** |
 | `npm run db:reset` | Drop and recreate the schema — **local/test only** |
-| `npm run db:reference-data` | Provision required ActivityType reference data — **idempotent, deletes nothing, production-safe** |
 | `npm run admin:create` | Create the first ADMIN on a fresh database (production bootstrap) |
 | `npm run db:perf-seed` | Generate a 100-university / 3.9M-activity perf dataset |
 | `npm run db:drift` | Fail if migrations and schema.prisma disagree |

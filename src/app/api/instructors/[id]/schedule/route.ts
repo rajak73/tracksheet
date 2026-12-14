@@ -98,7 +98,7 @@ const SlotInput = z.object({
   activityTypeCode: z.string().min(1),
   startTime: z.string().datetime(),
   endTime: z.string().datetime(),
-  courseId: z.string().optional(),
+  courseId: z.string().min(1).optional(),
   location: z.string().max(200).optional(),
 });
 
@@ -163,6 +163,26 @@ export const POST = withAuth<{ id: string }>(
         `Those times fall on ${startsOn === endsOn ? startsOn : `${startsOn} and ${endsOn}`}, ` +
           `not on ${input.date}.`,
       );
+    }
+
+    /* A slot's course must belong to the instructor's own university and be
+     * live. Without this, an unknown id surfaced as a foreign-key 500, and a
+     * course from ANOTHER university (or a soft-deleted one) was accepted —
+     * a cross-tenant link the rest of the app assumes cannot exist. Unknown,
+     * foreign and deleted all answer the same 400 so the response does not
+     * reveal whether an id exists in another tenant. */
+    if (input.courseId !== undefined) {
+      const course = await prisma.course.findFirst({
+        where: {
+          id: input.courseId,
+          universityId: instructor.universityId,
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      if (!course) {
+        throw new ApiError(400, "INVALID_COURSE", "That course does not exist for this university.");
+      }
     }
 
     const slot = await prisma.scheduleSlot.create({

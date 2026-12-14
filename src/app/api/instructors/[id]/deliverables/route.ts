@@ -12,8 +12,9 @@ const createDeliverableSchema = z.object({
   // Free text, not an enum: categories are decided per university (e.g.
   // "Teaching", "Research"), not a fixed set this schema should own.
   category: z.string().min(1).max(100).optional(),
-  targetQuantity: z.number().int().min(1),
-  targetHours: z.number().min(0.5),
+  // Bounded so an oversized value is a 400, not an int4 overflow 500.
+  targetQuantity: z.number().int().min(1).max(1_000_000),
+  targetHours: z.number().min(0.5).max(100_000),
   // Shape AND reality: the regex alone admits 2045-13-45. The Invalid Date
   // check must come FIRST — `.toISOString()` on an Invalid Date throws, so a
   // refine that calls it unconditionally turns the very input it exists to

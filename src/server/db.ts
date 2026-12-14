@@ -1,5 +1,6 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
+import { envNumber } from "@/server/env";
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
@@ -35,7 +36,7 @@ const globalForPrisma = globalThis as unknown as {
  * it would move a queue from the application into the database rather than
  * removing it. One variable at a time.
  */
-const CONNECTION_TIMEOUT_MS = Number(process.env.DB_CONNECTION_TIMEOUT_MS ?? 10_000);
+const CONNECTION_TIMEOUT_MS = envNumber("DB_CONNECTION_TIMEOUT_MS");
 
 function createClient() {
   const connectionString = process.env.DATABASE_URL;

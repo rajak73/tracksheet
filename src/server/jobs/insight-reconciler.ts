@@ -44,8 +44,9 @@ import { refreshDayInsight } from "@/server/insights/refresh";
 import { contextHash, canonicalJson, modelId, PROMPT_VERSION_EXTRACT } from "@/server/insights/context";
 import { buildCanonicalContexts } from "@/server/insights/context";
 import { aiInsightsDisabled } from "@/server/ai/kill-switch";
+import { envNumber } from "@/server/env";
 
-const INTERVAL_MINUTES = Number(process.env.INSIGHT_RECONCILE_INTERVAL_MINUTES ?? 15);
+const INTERVAL_MINUTES = envNumber("INSIGHT_RECONCILE_INTERVAL_MINUTES");
 
 /**
  * How many days one pass will repair.
@@ -55,7 +56,7 @@ const INTERVAL_MINUTES = Number(process.env.INSIGHT_RECONCILE_INTERVAL_MINUTES ?
  * the default cadence a thousand-day backlog clears in about ten hours without
  * ever putting more than the concurrency ceiling in the air at once.
  */
-const BATCH = Number(process.env.INSIGHT_RECONCILE_BATCH ?? 25);
+const BATCH = envNumber("INSIGHT_RECONCILE_BATCH");
 
 /**
  * How far back a pass looks.
@@ -65,7 +66,7 @@ const BATCH = Number(process.env.INSIGHT_RECONCILE_BATCH ?? 25);
  * scanning all of history every quarter hour to find it would cost far more
  * than the answer is worth. A deliberate backfill is a separate, explicit act.
  */
-const WINDOW_DAYS = Number(process.env.INSIGHT_RECONCILE_WINDOW_DAYS ?? 14);
+const WINDOW_DAYS = envNumber("INSIGHT_RECONCILE_WINDOW_DAYS");
 
 /** Exported so the rotation's fairness can be asserted rather than argued. */
 export const reconcileWindowDays = () => WINDOW_DAYS;
@@ -77,7 +78,7 @@ export const reconcileWindowDays = () => WINDOW_DAYS;
  * asks it again, and long enough that a persistently failing day costs a few
  * calls an hour rather than a tight loop.
  */
-const RETRY_BACKOFF_MINUTES = Number(process.env.INSIGHT_RETRY_BACKOFF_MINUTES ?? 20);
+const RETRY_BACKOFF_MINUTES = envNumber("INSIGHT_RETRY_BACKOFF_MINUTES");
 
 /**
  * Why a day was picked up. Reported, so an operator can tell a backlog being

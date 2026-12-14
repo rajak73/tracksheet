@@ -36,9 +36,10 @@
 
 import { generateStructured } from "@/server/ai/gemini";
 import { CANONICAL_FIELDS, type CanonicalField, type CanonicalRow } from "@/server/import/schema";
+import { envNumber } from "@/server/env";
 
 /** Long enough for a multi-page roster; the module default of 8s is not. */
-const EXTRACTION_TIMEOUT_MS = Number(process.env.GEMINI_DOCUMENT_TIMEOUT_MS ?? 60_000);
+const EXTRACTION_TIMEOUT_MS = envNumber("GEMINI_DOCUMENT_TIMEOUT_MS");
 
 /** Bounded so a runaway response cannot cost more than an import is worth. */
 const MAX_OUTPUT_TOKENS = 8_192;
