@@ -44,7 +44,7 @@ jobs:
 
       # Node 24 matches the Dockerfile and render.yaml, and the npm that
       # produced package-lock.json (npm 10 reports the lockfile out of sync).
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24.11.1"
           cache: npm
