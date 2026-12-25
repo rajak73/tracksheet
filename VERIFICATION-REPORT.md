@@ -2,6 +2,11 @@
 
 **Verified against the codebase as of commit `85c07ec` (2026-08-14).**
 
+**Updated 2026-12-25.** P2 #1 was fixed in #1 (an invalid or foreign `courseId`
+is a `400 INVALID_COURSE`). P2 #3, P2 #4 and P3 #11 are fixed by the
+deliverables change described in §5 and §8. The counts in §2 and §16 are this
+August pass's own; the suite has grown since (85 files and 1,149 tests at #1).
+
 This document records what was actually executed and observed. Every claim below
 is traceable to source code, a real HTTP response, a real database query, or a
 real test run. Items that were not verified are listed as not verified rather
@@ -257,6 +262,12 @@ values exist in the enum; no code path writes either. Overdue is computed ad hoc
 (`dueDate < now`) and never persisted — yet frontend code filters on
 `status === "OVERDUE"`, which cannot match a row. See §15.
 
+**Fixed (2026-12-25) for OVERDUE.** `GET /api/instructors/[id]/deliverables`
+reports open work whose due date is before the university's today as
+`OVERDUE`, the rule the deadline sweep notifies on. It is read-time only, so it
+cannot go stale; the stored status is untouched. CANCELLED is still never
+written. Pinned by `tests/deliverable-overdue.test.ts`.
+
 ---
 
 ## 6. Schedule
@@ -283,10 +294,9 @@ response, alongside computed opening/closing windows.
 - **`workDate` is never cross-checked against `startTime`/`endTime`.** A slot
   dated `2026-08-20` with times on `2027-01-01` was accepted (`201`) and is
   invisible on both days' views.
-- **An invalid `courseId` produces `500 INTERNAL_ERROR`.** It is passed straight
-  to `create` with no existence or tenant check; the resulting Prisma `P2003` is
-  unmapped (only `P2002` is handled), so a client input error surfaces as a
-  server fault.
+- ~~**An invalid `courseId` produces `500 INTERNAL_ERROR`.**~~ Fixed in #1: the
+  course must be a live course of the instructor's own university, otherwise
+  `400 INVALID_COURSE`, and Prisma `P2003` maps to `400`.
 - **No edit or delete for slots** — create-and-read only.
 - **The `Schedule` parent model is unused.** `prisma.schedule.*` has zero call
   sites; `ScheduleSlot.scheduleId` is never populated, so every slot is an
@@ -398,6 +408,11 @@ the whole fetched array, which is why it was given a raised limit rather than
 click-through paging — but the manager-side call site does not even do that. See
 §15.
 
+**Fixed (2026-12-25).** Both pages say "Showing X of Y" with a Load more button
+when a list is longer than one page: per instructor on `manager/deliverables`
+(pages of 50), and on `instructor/deliverables` (pages of 200, all re-fetched
+on reload). The Assigned tile reads the server's `total`.
+
 ---
 
 ## 9. Performance
@@ -463,9 +478,9 @@ in universities.
 - **Input validation:** malformed JSON and wrong-typed fields return `400`, not
   `500`, on every endpoint probed.
 
-**Exception:** an invalid `courseId` on schedule-slot creation returns `500`
-(§6) — the one confirmed case where a client input error is reported as a server
-fault.
+**Exception (fixed in #1):** an invalid `courseId` on schedule-slot creation
+returned `500` (§6) — the one confirmed case where a client input error was
+reported as a server fault.
 
 ---
 
@@ -564,8 +579,8 @@ Confirmed absent by direct inspection, not assumed:
 - **Cursor/keyset pagination** — OFFSET only.
 - **Pagination on `/api/admin/overview`.**
 - **Overlap validation for schedule slots** — no application or database guard.
-- **`Deliverable.status` transitions to `OVERDUE`/`CANCELLED`** — enum values
-  exist, nothing writes them.
+- **`Deliverable.status` transitions to `CANCELLED`** — the value exists,
+  nothing writes it. (`OVERDUE` is now reported at read time, §5.)
 - **Redis / BullMQ / caching layer** — the rollup uses an in-process scheduler
   with a database lease.
 - **Partitioning, read replicas, RLS** — reasoned about in
@@ -584,10 +599,10 @@ system-unusable defect was found in this pass.
 
 | # | Defect | Consequence |
 |---|---|---|
-| 1 | Invalid `courseId` on schedule-slot create returns `500 INTERNAL_ERROR` (Prisma `P2003` unmapped) | A client input error is reported as a server fault; no actionable message |
+| 1 | ~~Invalid `courseId` on schedule-slot create returns `500 INTERNAL_ERROR`~~ **Fixed in #1** | `400 INVALID_COURSE` |
 | 2 | Partial weeks are written as whole weeks in the weekly rollup | A week row can understate the real week and is exposed as the week's total |
-| 3 | `manager/deliverables` fetches with no limit, silently truncating at 50 per instructor | Deliverables beyond the 50th are invisible with no indication |
-| 4 | `Deliverable.status` never becomes `OVERDUE`; UI filters on it | The overdue view can never match a row |
+| 3 | ~~`manager/deliverables` silently truncates at 50 per instructor~~ **Fixed** | "Showing 50 of N" and Load more (§8) |
+| 4 | ~~`Deliverable.status` never becomes `OVERDUE`~~ **Fixed** | Reported at read time (§5) |
 | 5 | No overlap validation on schedule slots | An instructor can be double-booked with no warning |
 
 **P3 — correctness/consistency issues with limited blast radius:**
@@ -599,7 +614,7 @@ system-unusable defect was found in this pass.
 | 8 | `minutesByActivityType` hardcoded `{}` on weekly metric rows |
 | 9 | `overlapMinutes` hardcoded `0` on daily metric rows |
 | 10 | `sort`/`order` silently ignored (not rejected) on `/api/instructors`; `order` unvalidated on `/api/universities` |
-| 11 | `instructor/deliverables` requests exactly the server max (200) — a 201st row is silently invisible |
+| 11 | ~~`instructor/deliverables` hides a 201st row~~ **Fixed** — Load more (§8) |
 | 12 | `InstructorWeeklyMetric` is API-exposed but no page renders it |
 | 13 | The once-per-day partial unique index is absent from `schema.prisma` and invisible to `migrate diff` |
 | 14 | Deep-offset pagination remains O(offset) |
@@ -617,16 +632,18 @@ export safety, and error-body hygiene were each verified this pass with real
 requests and real bytes — not inferred. 339/339 tests pass, the build and lint
 are clean, and there is no migration drift. No P0 or P1 defect was found.
 
-**What holds back an unqualified claim.** Five P2 defects remain open (§15),
-including one endpoint that returns a 500 on ordinary bad input and two places
-where data is silently truncated or understated — the failure mode being
+**What holds back an unqualified claim.** Five P2 defects were open at this
+pass (§15); #1, #3 and #4 have since been fixed, and #2 (partial weeks written
+as whole weeks) and #5 (no overlap check on schedule slots) were not re-checked
+in that change. They included two places where data was silently truncated or
+understated — the failure mode being
 *silence*, which is the kind a user cannot detect. Separately, scale is
 demonstrated only to 100 universities / 3.9M activity rows; the 5,000-university
 target in the architecture document is projected from query plans, not measured.
 The live AI provider has never been exercised — only a stub and the fallback
 path.
 
-**Recommended before an unqualified production claim:** fix the five P2 items;
+**Recommended before an unqualified production claim:** fix the remaining P2 items;
 exercise the real Gemini provider once against a live key; and either paginate
 `/api/admin/overview` or establish the university count at which its O(N)
 response becomes a problem.

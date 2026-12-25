@@ -56,7 +56,18 @@ import {
   SegmentedTabs,
   TableSkeleton,
 } from "@/app/_components/ui";
-import { IconCalendar } from "@/app/_components/icons";
+import {
+  IconCalendar,
+  IconChevronLeft,
+  IconChevronRight,
+  IconClipboard,
+  IconPencil,
+  IconPlus,
+  IconReset,
+  IconSearch,
+  IconSend,
+  IconTrash,
+} from "@/app/_components/icons";
 import { DayInsightCell } from "@/app/_components/DayInsightCell";
 import { InstructorDayDetail } from "@/app/_components/InstructorDayDetail";
 import {
@@ -829,6 +840,29 @@ export default function WorkLogHistoryPage() {
 
 
 
+  /**
+   * "Copy last work log": the most recent day written before this one, put back
+   * in the boxes to be checked and changed before anything is saved.
+   *
+   * Asked of the server rather than read from `rows`, because the table holds
+   * only the filtered window and the last day written may sit outside it. Day
+   * Remarks are left blank: they are about that day, not this one.
+   */
+  async function copyLastDay() {
+    try {
+      const { days } = await apiGet<{ days: Row[] }>(
+        `/api/activities?to=${addDays(draft.date, -1)}&limit=1`,
+        "Could not load your last work log.",
+      );
+      const day = days[0];
+      if (!day) return toast("info", "There is no earlier work log to copy.");
+      setDraft((d) => ({ ...d, deliverable: bulleted(day.deliverable), numbers: numbersFromDay(day) }));
+      toast("info", `Copied from ${longDate(day.logDate)}. Check it before you submit.`);
+    } catch (e) {
+      setFormError(e instanceof Error ? e.message : "Could not load your last work log.");
+    }
+  }
+
   async function submit() {
     if (!instructorId) return;
 
@@ -1057,12 +1091,12 @@ export default function WorkLogHistoryPage() {
               onClick={openEditToday}
               className="shrink-0 border-success/40 bg-success-subtle font-semibold text-success-text hover:bg-success/10"
             >
-              <Pencil />
+              <IconPencil />
               Edit Worklog
             </Button>
           ) : (
             <Button type="button" onClick={() => openNew()} className="shrink-0">
-              <Plus />
+              <IconPlus />
               Today&rsquo;s Work Log
             </Button>
           )}
@@ -1117,7 +1151,7 @@ export default function WorkLogHistoryPage() {
         <label className="relative flex min-w-[14rem] flex-1 items-center">
           <span className="sr-only-text">Search work logs</span>
           <span aria-hidden className="absolute left-3 text-muted">
-            <Magnifier />
+            <IconSearch />
           </span>
           <input
             type="search"
@@ -1146,7 +1180,7 @@ export default function WorkLogHistoryPage() {
           }}
           className="inline-flex h-11 shrink-0 items-center gap-2 rounded-control border border-primary/40 px-4 text-sm font-semibold text-primary-text transition-colors hover:bg-primary-subtle"
         >
-          <Reset />
+          <IconReset />
           Reset Filters
         </button>
       </div>
@@ -1446,7 +1480,7 @@ export default function WorkLogHistoryPage() {
                               title="Record this day"
                               className="inline-flex size-9 items-center justify-center rounded-control border border-primary/40 text-primary-text transition-colors hover:bg-primary-subtle"
                             >
-                              <Plus />
+                              <IconPlus />
                             </button>
                           ) : null}
                         </td>
@@ -1624,7 +1658,7 @@ export default function WorkLogHistoryPage() {
                                   title={view === "date" ? "Edit" : "Edit day by day"}
                                   className="inline-flex size-9 items-center justify-center rounded-control border border-primary/40 text-primary-text transition-colors hover:bg-primary-subtle"
                                 >
-                                  <Pencil />
+                                  <IconPencil />
                                 </button>
                                 {/* Only where the row IS the day it would
                                     delete. A WEEK row covers up to seven, and
@@ -1641,7 +1675,7 @@ export default function WorkLogHistoryPage() {
                                     title="Remove"
                                     className="inline-flex size-9 items-center justify-center rounded-control border border-danger/40 text-danger-text transition-colors hover:bg-danger-subtle"
                                   >
-                                    <Bin />
+                                    <IconTrash />
                                   </button>
                                 ) : null}
                               </>
@@ -1722,7 +1756,7 @@ export default function WorkLogHistoryPage() {
       <Dialog
         open={open}
         onClose={() => setOpen(false)}
-        icon={<Clipboard />}
+        icon={<IconClipboard size={20} />}
         dividers={false}
         size="lg"
         /* Closed by the X or Cancel, and nothing else. This box is typed into,
@@ -1764,7 +1798,7 @@ export default function WorkLogHistoryPage() {
               className="inline-flex items-center gap-2 rounded-control bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-card transition-colors hover:bg-primary-hover disabled:opacity-50"
             >
               {saving ? "Saving…" : editingDay ? "Update Work Log" : "Submit Work Log"}
-              {saving ? null : <Send />}
+              {saving ? null : <IconSend />}
             </button>
           </>
         }
@@ -1795,6 +1829,15 @@ export default function WorkLogHistoryPage() {
               bullets back with a number beside each. The pairing is stated by
               the person who did the work, and nobody types their activities
               twice. */}
+          {!editingDay && parseLines(draft.deliverable).length === 0 ? (
+            <button
+              type="button"
+              onClick={() => void copyLastDay()}
+              className="justify-self-start text-sm font-semibold text-primary-text hover:underline"
+            >
+              Copy last work log
+            </button>
+          ) : null}
           <DeliverableFields
             deliverable={draft.deliverable}
             numbers={draft.numbers}
@@ -1865,7 +1908,7 @@ function Pager({
         aria-label="Previous page"
         className={`${box} text-muted hover:bg-hovered disabled:opacity-40`}
       >
-        <ChevronLeft />
+        <IconChevronLeft />
       </button>
 
       {numbers.map((n, i) =>
@@ -1898,80 +1941,8 @@ function Pager({
         className={`${box} gap-1 text-content hover:bg-hovered disabled:opacity-40`}
       >
         Next
-        <ChevronRight />
+        <IconChevronRight />
       </button>
     </nav>
-  );
-}
-
-/* ── Marks. Decorative: every control they sit in carries its own label. ── */
-
-const stroke = { stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
-
-function Clipboard() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden className="size-5">
-      <rect x="4.5" y="3.5" width="11" height="14" rx="2" {...stroke} />
-      <path d="M8 3.5V2.8A1.3 1.3 0 0 1 9.3 1.5h1.4A1.3 1.3 0 0 1 12 2.8v.7" {...stroke} />
-      <path d="M7.5 9.5h5M7.5 12.5h3" {...stroke} />
-    </svg>
-  );
-}
-function Plus() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden className="size-4">
-      <path d="M10 4.5v11M4.5 10h11" {...stroke} strokeWidth={2} />
-    </svg>
-  );
-}
-function Magnifier() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden className="size-4">
-      <circle cx="9" cy="9" r="5.2" {...stroke} />
-      <path d="m13 13 3.5 3.5" {...stroke} />
-    </svg>
-  );
-}
-function Reset() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden className="size-4">
-      <path d="M4.5 10a5.5 5.5 0 1 1 1.7 4" {...stroke} />
-      <path d="M4 16.5V13h3.5" {...stroke} />
-    </svg>
-  );
-}
-function Pencil() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden className="size-4">
-      <path d="M13.5 3.5a2.12 2.12 0 0 1 3 3L7 16l-4 1 1-4 9.5-9.5Z" {...stroke} />
-    </svg>
-  );
-}
-function Bin() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden className="size-4">
-      <path d="M4 6h12M8 6V4h4v2m-6 0 .7 9.1a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9L14 6" {...stroke} />
-    </svg>
-  );
-}
-function Send() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden className="size-4">
-      <path d="m17 3-7 14-2-6-6-2 15-6Z" {...stroke} />
-    </svg>
-  );
-}
-function ChevronLeft() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden className="size-4">
-      <path d="M12 4.5 7 10l5 5.5" {...stroke} />
-    </svg>
-  );
-}
-function ChevronRight() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden className="size-4">
-      <path d="M8 4.5 13 10l-5 5.5" {...stroke} />
-    </svg>
   );
 }

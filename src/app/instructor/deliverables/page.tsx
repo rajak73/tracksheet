@@ -18,6 +18,7 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  LoadMore,
   PageHeader,
   StatTile,
   StatusPill,
@@ -55,20 +56,32 @@ export default function InstructorDeliverablesPage() {
   });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  /* Pages of 200 on screen. Every one is fetched again on a reload, so logging
+   * progress on row 250 does not send it back off the end of the list. */
+  const [pages, setPages] = useState(1);
 
   const load = useCallback(async () => {
     const me = await fetchMe();
-    if (!me.user.instructorId) {
+    const instructorId = me.user.instructorId;
+    if (!instructorId) {
       throw new Error("No instructor profile is linked to this account.");
     }
-    const body = await apiGet<{ deliverables: Deliverable[] }>(
-      `/api/instructors/${me.user.instructorId}/deliverables?limit=200`,
-      "Could not load your deliverables.",
+    const bodies = await Promise.all(
+      Array.from({ length: pages }, (_, i) =>
+        apiGet<{ deliverables: Deliverable[]; total: number }>(
+          `/api/instructors/${instructorId}/deliverables?limit=200&page=${i + 1}`,
+          "Could not load your deliverables.",
+        ),
+      ),
     );
-    return { instructorId: me.user.instructorId, deliverables: body.deliverables };
-  }, []);
+    return {
+      instructorId,
+      deliverables: bodies.flatMap((b) => b.deliverables),
+      total: bodies[0]!.total,
+    };
+  }, [pages]);
 
-  const { data, error, loading, reload } = useLoad(load, "instructor-deliverables");
+  const { data, error, loading, reload } = useLoad(load, `instructor-deliverables:${pages}`);
 
   async function logProgress() {
     if (!data || !active) return;
@@ -107,7 +120,8 @@ export default function InstructorDeliverablesPage() {
     }
   }
 
-  if (loading) {
+  // Only the first load: a reload or another page keeps the list on screen.
+  if (loading && !data) {
     return (
       <div className="space-y-6">
         <PageHeader title="Deliverables" />
@@ -137,7 +151,7 @@ export default function InstructorDeliverablesPage() {
 
       {data.deliverables.length > 0 ? (
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <StatTile label="Assigned" value={data.deliverables.length} emphasis />
+          <StatTile label="Assigned" value={data.total} emphasis />
           <StatTile label="Outstanding" value={open.length} tone={open.length > 0 ? "warning" : "neutral"} />
           <StatTile label="Completed" value={done.length} tone="success" />
           <StatTile
@@ -214,6 +228,12 @@ export default function InstructorDeliverablesPage() {
             })}
           </ul>
         )}
+        <LoadMore
+          shown={data.deliverables.length}
+          total={data.total}
+          loading={loading}
+          onMore={() => setPages((n) => n + 1)}
+        />
       </Card>
 
       <Dialog

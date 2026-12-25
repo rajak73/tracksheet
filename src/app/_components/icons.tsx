@@ -193,6 +193,12 @@ export const IconMenu = (p: IconProps) => (
   </Icon>
 );
 
+export const IconChevronLeft = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m14.5 5-7 7 7 7" />
+  </Icon>
+);
+
 export const IconChevronRight = (p: IconProps) => (
   <Icon {...p}>
     <path d="m9.5 5 7 7-7 7" />
@@ -220,6 +226,40 @@ export const IconArrowDown = (p: IconProps) => (
 export const IconPlus = (p: IconProps) => (
   <Icon {...p}>
     <path d="M12 5v14M5 12h14" />
+  </Icon>
+);
+
+export const IconPencil = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M16.2 4.2a2.54 2.54 0 0 1 3.6 3.6L8.4 19.2l-4.8 1.2 1.2-4.8 11.4-11.4Z" />
+  </Icon>
+);
+
+export const IconTrash = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4.8 7.2h14.4M9.6 7.2V4.8h4.8v2.4m-7.2 0 .84 10.92a1.2 1.2 0 0 0 1.2 1.08h5.52a1.2 1.2 0 0 0 1.2-1.08L16.8 7.2" />
+  </Icon>
+);
+
+export const IconSend = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m20.4 3.6-8.4 16.8-2.4-7.2-7.2-2.4 18-7.2Z" />
+  </Icon>
+);
+
+/** Back to the defaults — a circular arrow. */
+export const IconReset = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5.4 12a6.6 6.6 0 1 1 2.04 4.8" />
+    <path d="M4.8 19.8v-4.2H9" />
+  </Icon>
+);
+
+export const IconClipboard = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="5.4" y="4.2" width="13.2" height="16.8" rx="2.4" />
+    <path d="M9.6 4.2v-.84A1.56 1.56 0 0 1 11.16 1.8h1.68a1.56 1.56 0 0 1 1.56 1.56v.84" />
+    <path d="M9 11.4h6M9 15h3.6" />
   </Icon>
 );
 
