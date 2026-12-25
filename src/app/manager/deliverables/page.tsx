@@ -17,6 +17,7 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  LoadMore,
   PageHeader,
   Section,
   Select,
@@ -38,6 +39,10 @@ type Deliverable = {
   status: string;
   logs: { quantityCompleted: number; hoursSpent: number }[];
 };
+type DeliverablePage = { deliverables: Deliverable[]; total: number };
+
+/** The route's page size, so the next page number follows from how many are shown. */
+const PAGE_SIZE = 50;
 
 export default function ManagerDeliverablesPage() {
   const toast = useToast();
@@ -50,6 +55,10 @@ export default function ManagerDeliverablesPage() {
   });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  /* Rows past each instructor's first page, added by "Load more". Cleared
+   * whenever the first pages are fetched again, so nothing is listed twice. */
+  const [more, setMore] = useState<Record<string, Deliverable[]>>({});
+  const [loadingMore, setLoadingMore] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const list = await apiGet<{ instructors: Instructor[] }>(
@@ -58,20 +67,35 @@ export default function ManagerDeliverablesPage() {
     );
     const entries = await Promise.all(
       list.instructors.map(async (i) => {
-        const r = await apiGet<{ deliverables: Deliverable[] }>(
-          `/api/instructors/${i.id}/deliverables`,
+        const r = await apiGet<DeliverablePage>(
+          `/api/instructors/${i.id}/deliverables?limit=${PAGE_SIZE}`,
           "Could not load deliverables.",
-        ).catch(() => ({ deliverables: [] as Deliverable[] }));
-        return [i.id, r.deliverables] as const;
+        ).catch((): DeliverablePage => ({ deliverables: [], total: 0 }));
+        return [i.id, r] as const;
       }),
     );
     return {
       instructors: list.instructors,
-      byInstructor: Object.fromEntries(entries) as Record<string, Deliverable[]>,
+      byInstructor: Object.fromEntries(entries) as Record<string, DeliverablePage>,
     };
   }, []);
 
   const { data, error, loading, reload } = useLoad(load, "manager-deliverables");
+
+  async function loadMore(instructorId: string, shown: number) {
+    setLoadingMore(instructorId);
+    try {
+      const r = await apiGet<DeliverablePage>(
+        `/api/instructors/${instructorId}/deliverables?limit=${PAGE_SIZE}&page=${shown / PAGE_SIZE + 1}`,
+        "Could not load more deliverables.",
+      );
+      setMore((m) => ({ ...m, [instructorId]: [...(m[instructorId] ?? []), ...r.deliverables] }));
+    } catch (e) {
+      toast("danger", e instanceof Error ? e.message : "Could not load more deliverables.");
+    } finally {
+      setLoadingMore(null);
+    }
+  }
 
   const instructorId = form.instructorId || data?.instructors[0]?.id || "";
 
@@ -97,6 +121,7 @@ export default function ManagerDeliverablesPage() {
       );
       toast("success", "Deliverable assigned.");
       setForm((f) => ({ ...f, title: "", dueDate: "" }));
+      setMore({});
       reload();
     } catch (e) {
       setFormError(e instanceof Error ? e.message : "Could not assign that deliverable just now.");
@@ -203,12 +228,14 @@ export default function ManagerDeliverablesPage() {
         <Section title="By instructor">
           <div className="space-y-4">
             {data.instructors.map((i) => {
-              const items = data.byInstructor[i.id] ?? [];
+              const first = data.byInstructor[i.id];
+              const items = [...(first?.deliverables ?? []), ...(more[i.id] ?? [])];
+              const total = first?.total ?? 0;
               return (
                 <Card key={i.id}>
                   <CardHeader
                     title={i.user.name}
-                    description={`${items.length} deliverable${items.length === 1 ? "" : "s"}`}
+                    description={`${total} deliverable${total === 1 ? "" : "s"}`}
                   />
                   {items.length === 0 ? (
                     <EmptyState
@@ -247,6 +274,12 @@ export default function ManagerDeliverablesPage() {
                       })}
                     </ul>
                   )}
+                  <LoadMore
+                    shown={items.length}
+                    total={total}
+                    loading={loadingMore === i.id}
+                    onMore={() => void loadMore(i.id, items.length)}
+                  />
                 </Card>
               );
             })}

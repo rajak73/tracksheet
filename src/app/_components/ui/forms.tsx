@@ -300,6 +300,37 @@ export function Pagination({
 }
 
 /**
+ * "Showing 50 of 63 · Load more", for a list that grows in place.
+ *
+ * For lists read as one block (a person's deliverables), where paging would
+ * hide rows a reader expects to see together. Renders nothing once every row is
+ * on screen, so the count only appears when it is telling somebody something.
+ */
+export function LoadMore({
+  shown,
+  total,
+  loading,
+  onMore,
+}: {
+  shown: number;
+  total: number;
+  loading: boolean;
+  onMore: () => void;
+}) {
+  if (shown >= total) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
+      <span className="text-sm text-muted">
+        Showing {shown} of {total}
+      </span>
+      <Button type="button" variant="secondary" size="sm" disabled={loading} onClick={onMore}>
+        {loading ? "Loading…" : "Load more"}
+      </Button>
+    </div>
+  );
+}
+
+/**
  * An on/off switch.
  *
  * ── Why a switch and not a checkbox ───────────────────────────────────────

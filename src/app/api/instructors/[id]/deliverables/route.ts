@@ -6,6 +6,7 @@ import { prisma } from "@/server/db";
 import { z } from "zod";
 import { logAudit } from "@/server/audit/logger";
 import { parseLimit, parsePage } from "@/server/http/params";
+import { workDateFor } from "@/server/time/workday";
 
 const createDeliverableSchema = z.object({
   title: z.string().min(1).max(300),
@@ -39,7 +40,7 @@ async function requireVisibleInstructor(
       id: true,
       universityId: true,
       managerId: true,
-      university: { select: { primaryManagerId: true } },
+      university: { select: { primaryManagerId: true, timezone: true } },
     },
   });
 
@@ -76,7 +77,23 @@ export const GET = withAuth<{ id: string }>(async ({ params, scope, req }) => {
     prisma.deliverable.count({ where }),
   ]);
 
-  return NextResponse.json({ deliverables, page, limit, total, hasMore: page * limit < total });
+  /* OVERDUE is read off the calendar, not stored: nothing would ever write it,
+   * and a stored flag goes stale the day after it is set. Open work whose due
+   * date is before the university's today is overdue — the same rule the
+   * deadline sweep in `runNotificationSweep` notifies on. */
+  const today = workDateFor(new Date(), instructor.university.timezone);
+  const overdue = (d: (typeof deliverables)[number]) =>
+    d.status !== "COMPLETED" &&
+    d.status !== "CANCELLED" &&
+    d.dueDate.toISOString().slice(0, 10) < today;
+
+  return NextResponse.json({
+    deliverables: deliverables.map((d) => (overdue(d) ? { ...d, status: "OVERDUE" } : d)),
+    page,
+    limit,
+    total,
+    hasMore: page * limit < total,
+  });
 });
 
 /**
