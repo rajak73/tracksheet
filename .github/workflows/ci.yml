@@ -40,7 +40,7 @@ jobs:
       NEXT_TELEMETRY_DISABLED: "1"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Node 24 matches the Dockerfile and render.yaml, and the npm that
       # produced package-lock.json (npm 10 reports the lockfile out of sync).
